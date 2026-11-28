@@ -1,5 +1,4 @@
 require('dotenv').config();
-const { testConnection } = require("./config/db");
 
 const express = require('express');
 

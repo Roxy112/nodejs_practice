@@ -5,9 +5,17 @@ const { describe, it, before, beforeEach, after } = require("node:test");
 const app = require("../../src/app.js");
 const request = require("supertest");
 
+const {
+    resetSeq,
+    createUser,
+    createProject,
+    createTask
+} = require("../helpers/testData");
+
 describe("Task API", () => {
     let token;
     let projectId;
+    let taskId;
     before(async () => {
         await setupTestDb();
     });
@@ -15,25 +23,17 @@ describe("Task API", () => {
     beforeEach(async () => {
         await cleanTestDb();
 
-        await request(app)
-            .post("/api/v1/auth/register")
-            .send({
-                name: "Test",
-                account: "test@example.com",
-                password: "Test123456"
-            });
-        const loginRes = await request(app)
-            .post("/api/v1/auth/login")
-            .send({ account: "test@example.com", password: "Test123456" });
-        assert.equal(loginRes.status, 200);
-        token = loginRes.body.accessToken;
-
-        const projectRes = await request(app)
-            .post("/api/v1/projects")
-            .set("Authorization", `Bearer ${token}`)
-            .send({ name: "Test Project" });
-        assert.equal(projectRes.status, 201);
-        projectId = projectRes.body.data.id;
+        resetSeq();
+        [token] = await createUser(1);
+        const [project] = await createProject(token, 1, {name: "Test project"});
+        projectId = project.id;
+        const [task] = await createTask(token, projectId, 1, {
+            name: "Test task",
+            description: "description",
+            priority: "high",
+            deadline: "2026-11-28T18:00:00Z"
+        });
+        taskId = task.id;
     });
 
     after(async () => {
@@ -61,7 +61,7 @@ describe("Task API", () => {
                 name: "Task1",
                 description: "description",
                 priority: "high",
-                deadline: "2026-11-20 18:00:00"
+                deadline: new Date("2026-11-20T18:00:00Z").toISOString()
             });
             assert.equal(res.body.data.status, "pending");
         });
@@ -118,4 +118,86 @@ describe("Task API", () => {
             assert.ok(res.body.error.length > 0);
         });
     });
+
+    describe("getTask", () => {
+        it("Should get a task with complete and legal parameters", async () => {
+            const res = await request(app)
+                .get(`/api/v1/tasks/${taskId}`)
+                .set("Authorization", `Bearer ${token}`);
+            assert.equal(res.status, 200);
+            assert.strictEqual(res.body.success, true);
+            assert.partialDeepStrictEqual(res.body.data.task, {
+                id: taskId,
+                projectId: projectId,
+                projectName: "Test project",
+                name: "Test task",
+                description: "description",
+                priority: "high",
+                status: "pending",
+                deadline: new Date("2026-11-28T18:00:00Z").toISOString(),
+            });
+            assert.ok(Object.hasOwn(res.body.data.task, "createdAt"));
+            assert.ok(Object.hasOwn(res.body.data.task, "updatedAt"));
+        });
+
+        it('should throw 400 because of illegal taskId', async () => {
+            const res1 = await request(app)
+                .get(`/api/v1/tasks/-1`)
+                .set("Authorization", `Bearer ${token}`);
+            assert.equal(res1.status, 400);
+            assert.equal(res1.body.error, "Invalid taskId");
+            const res2 = await request(app)
+                .get(`/api/v1/tasks/abc`)
+                .set("Authorization", `Bearer ${token}`);
+            assert.equal(res2.status, 400);
+            assert.equal(res2.body.error, "Invalid taskId");
+        });
+
+        it("should throw 404 because of task not found", async () => {
+            const res = await request(app)
+                .get(`/api/v1/tasks/999`)
+                .set("Authorization", `Bearer ${token}`);
+            assert.equal(res.status, 404);
+            assert.equal(res.body.error, "Task not found or unauthorized");
+        });
+
+        it("should throw 401 when missing Authorization header", async () => {
+            const res = await request(app)
+                .post(`/api/v1/projects/${projectId}/tasks`)
+                .send({ name: "TaskNoAuth" });
+
+            assert.equal(res.status, 401);
+            assert.equal(res.body.message, "Not Provided Authentication Token");
+        });
+
+        it("should throw 404 when creating task in another user project", async () => {
+            const [otherToken] = await createUser(1);
+            const res = await request(app)
+                .post(`/api/v1/projects/${projectId}/tasks`)
+                .set("Authorization", `Bearer ${otherToken}`)
+                .send({ name: "TaskForbidden" });
+
+            assert.equal(res.status, 404);
+            assert.equal(res.body.error, "Project not found or unauthorized");
+        });
+
+        it("should throw 404 when getting another user task", async () => {
+            const [otherToken] = await createUser(1);
+            const res = await request(app)
+                .get(`/api/v1/tasks/${taskId}`)
+                .set("Authorization", `Bearer ${otherToken}`);
+
+            assert.equal(res.status, 404);
+            assert.equal(res.body.error, "Task not found or unauthorized");
+        });
+    });
+
+    describe("listTasks", () => {
+        
+    });
+
+    describe("deleteTask", () => {});
+
+    describe("updateTask", () => {});
+
 });

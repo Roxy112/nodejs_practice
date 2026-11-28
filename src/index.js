@@ -1,4 +1,5 @@
 const app = require("./app");
+const { testConnection } = require("./config/db");
 
 async function start() {
     try {

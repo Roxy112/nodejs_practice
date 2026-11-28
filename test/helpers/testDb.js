@@ -58,8 +58,14 @@ async function cleanTestDb() {
         await conn.query("TRUNCATE TABLE `task`");
         await conn.query("TRUNCATE TABLE `project`");
         await conn.query("TRUNCATE TABLE `user`");
-        await conn.query("SET FOREIGN_KEY_CHECKS = 1");
     } finally {
+        try {
+            await conn.query("SET FOREIGN_KEY_CHECKS = 1");
+        } catch (e) {
+            console.error(e);
+            conn.destroy();
+            throw e;
+        }
         conn.release();
     }
 }

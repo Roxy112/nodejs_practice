@@ -5,9 +5,7 @@ async function createTask(projectId, userId, task, conn = null) {
     const { name, description = null, priority = "medium", deadline = null } = task;
 
     const status = "pending";
-    const dbDeadline = deadline === null
-    ? null
-    : new Date(deadline).toISOString().slice(0, 19).replace("T", " ");
+    const dbDeadline = deadline === null ? null : new Date(deadline);
 
     const [result] = await executor.execute(
         `INSERT INTO \`task\` (

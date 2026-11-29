@@ -17,7 +17,9 @@ app.use((req, res, next) => {
 
 app.use(express.json());
 
-
+app.get("/health", (req, res) => {
+    res.status(200).json({ status: "ok" });
+})
 app.use("/api/v1/auth", authRouter); 
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/projects", projectRouter);

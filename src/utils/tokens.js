@@ -5,22 +5,17 @@ const crypto = require('crypto');
 const ACCESS_SECRET  = process.env.JWT_SECRET;
 const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET;
 
-// if (!ACCESS_SECRET || !REFRESH_SECRET) {
-//     throw new Error('JWT_SECRET and JWT_REFRESH_SECRET are not configured');
-// }
-// if (ACCESS_SECRET === REFRESH_SECRET) {
-//     throw new Error('The keys for ACCESS and REFRESH must be different');
-// }
-
-if (!ACCESS_SECRET) {
-    throw new Error('JWT_SECRET is not configured');
+if (!ACCESS_SECRET || !REFRESH_SECRET) {
+    throw new Error('JWT_SECRET and JWT_REFRESH_SECRET are not configured');
+}
+if (ACCESS_SECRET === REFRESH_SECRET) {
+    throw new Error('The keys for ACCESS and REFRESH must be different');
 }
 
 const ISSUER = 'taskHub';
 const AUDIENCE = 'taskHub-client';
 const ACCESS_TTL = '15m';
 const REFRESH_TTL = '7d';
-
 
 function signAccessToken(user) {
     return jwt.sign(

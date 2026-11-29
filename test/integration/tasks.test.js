@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const { setupTestDb, cleanTestDb, teardownTestDb } = require("../helpers/testDb");
+const { setupTestRedis, cleanTestRedis, teardownTestRedis } = require("../helpers/testRedis");
 const { describe, it, before, beforeEach, after } = require("node:test");
 
 const app = require("../../src/app.js");
@@ -18,10 +19,12 @@ describe("Task API", () => {
     let taskId;
     before(async () => {
         await setupTestDb();
+        await setupTestRedis();
     });
 
     beforeEach(async () => {
         await cleanTestDb();
+        await cleanTestRedis();
 
         resetSeq();
         [token] = await createUser(1);
@@ -37,6 +40,7 @@ describe("Task API", () => {
     });
 
     after(async () => {
+        await teardownTestRedis();
         await teardownTestDb();
     });
 

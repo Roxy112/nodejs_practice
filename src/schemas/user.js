@@ -36,7 +36,7 @@ const registerSchema = z
 const loginSchema = z
     .object({
         account: accountSchema,
-        password: z.string(),
+        password: z.string().min(1, "Password is required").max(72),
     })
     .strict();
 

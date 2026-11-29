@@ -117,6 +117,26 @@ describe("Task API", () => {
             assert.equal(Array.isArray(res.body.error), true);
             assert.ok(res.body.error.length > 0);
         });
+
+        it("should throw 401 when missing Authorization header", async () => {
+            const res = await request(app)
+                .post(`/api/v1/projects/${projectId}/tasks`)
+                .send({ name: "TaskNoAuth" });
+
+            assert.equal(res.status, 401);
+            assert.equal(res.body.message, "Not Provided Authentication Token");
+        });
+
+        it("should throw 404 when creating task in another user project", async () => {
+            const [otherToken] = await createUser(1);
+            const res = await request(app)
+                .post(`/api/v1/projects/${projectId}/tasks`)
+                .set("Authorization", `Bearer ${otherToken}`)
+                .send({ name: "TaskForbidden" });
+
+            assert.equal(res.status, 404);
+            assert.equal(res.body.error, "Project not found or unauthorized");
+        });
     });
 
     describe("getTask", () => {
@@ -161,26 +181,6 @@ describe("Task API", () => {
             assert.equal(res.body.error, "Task not found or unauthorized");
         });
 
-        it("should throw 401 when missing Authorization header", async () => {
-            const res = await request(app)
-                .post(`/api/v1/projects/${projectId}/tasks`)
-                .send({ name: "TaskNoAuth" });
-
-            assert.equal(res.status, 401);
-            assert.equal(res.body.message, "Not Provided Authentication Token");
-        });
-
-        it("should throw 404 when creating task in another user project", async () => {
-            const [otherToken] = await createUser(1);
-            const res = await request(app)
-                .post(`/api/v1/projects/${projectId}/tasks`)
-                .set("Authorization", `Bearer ${otherToken}`)
-                .send({ name: "TaskForbidden" });
-
-            assert.equal(res.status, 404);
-            assert.equal(res.body.error, "Project not found or unauthorized");
-        });
-
         it("should throw 404 when getting another user task", async () => {
             const [otherToken] = await createUser(1);
             const res = await request(app)
@@ -192,12 +192,10 @@ describe("Task API", () => {
         });
     });
 
-    describe("listTasks", () => {
-        
-    });
-
-    describe("deleteTask", () => {});
-
-    describe("updateTask", () => {});
+    // describe("listTasks", () => {});
+    //
+    // describe("deleteTask", () => {});
+    //
+    // describe("updateTask", () => {});
 
 });

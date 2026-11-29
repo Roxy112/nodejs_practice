@@ -32,8 +32,9 @@ app.use((req, res) => {
 // 错误处理中间件
 app.use((err, req, res, next) => {
     console.error(err);
-    res.status(err.status || 500).json({
-        error: err.message || "Internal Server Error",
+    const status = err.status || 500;
+    res.status(status).json({
+        error: status >= 500 ? "Internal Server Error" : (err.message || "Request Error"),
     });
 });
 

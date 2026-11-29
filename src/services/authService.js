@@ -1,8 +1,16 @@
-const db = require("../config/db");
 const repository = require("../repositories/userRepository");
 const bcrypt = require("bcrypt");
+const crypto = require('crypto');
 
 const SALT_ROUNDS = 12;
+
+const {
+    signAccessToken,
+    signRefreshToken,
+    hashToken,
+    REFRESH_TTL,
+} = require('../utils/tokens');
+const { createSession } = require("../repositories/sessionRepository");
 
 async function register(user) {
     const account = await repository.getUserByAccount(user.account);
@@ -45,7 +53,28 @@ async function login(account, password) {
         throw error;
     }
 
-    return user; 
+    const jti = crypto.randomUUID();
+    const sid = crypto.randomUUID();
+    const accessToken = signAccessToken(user);
+    const refreshToken = signRefreshToken(user, sid, jti);
+    const hashedRefreshToken = hashToken(refreshToken);
+ 
+    await createSession({
+        sid,
+        hashedRefreshToken,
+        ttlSeconds: REFRESH_TTL,
+    });
+ 
+    return {
+        user: {
+            id: user.id,
+            name: user.name,
+            account: user.account,
+        },
+        accessToken,
+        refreshToken,
+        refreshTtlSeconds: REFRESH_TTL,
+    };
 }
 
 module.exports = {

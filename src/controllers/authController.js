@@ -1,15 +1,5 @@
 const service = require("../services/authService");
 
-const {
-    signAccessToken,
-//   verifyAccessToken,
-//   signRefreshToken,
-//   hashToken,
-//   ACCESS_TTL_MS,
-//   REFRESH_TTL_MS,
-} = require('../utils/tokens');
-// const crypto = require('crypto');
-
 const { registerSchema, loginSchema } = require("../schemas/user");
 
 async function register(req, res, next) {
@@ -53,50 +43,23 @@ async function login(req, res, next) {
     try {
         const { account, password } = validation.data;
 
-        const user = await service.login(account, password);
+        const { user, accessToken, refreshToken, refreshTtlSeconds } = await service.login(account, password);
 
-        // const jti = crypto.randomUUID();
-        // const accessToken  = signAccessToken(user);
-        // const refreshToken = signRefreshToken(user, jti);
+        res.cookie("refreshToken", refreshToken, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: 'lax',
+            maxAge: refreshTtlSeconds * 1000,
+            path: '/api/v1/auth/'
+        });
         
-        // // 持久化刷新令牌（存哈希）
-        // await RefreshToken.create({
-        // data: {
-        //     userId: user.id,
-        //     jti,
-        //     tokenHash: hashToken(refreshToken),
-        //     userAgent: req.get('user-agent') ?? null,
-        //     ip: req.ip ?? null,
-        //     expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-        // },
-        // });
-
-        // const cookieBase = {
-        // httpOnly: true,
-        // secure: process.env.NODE_ENV === 'production',
-        // sameSite: 'lax',
-        // };
-
-        // res.cookie('access_token', accessToken, {
-        // ...cookieBase,
-        // path: '/',
-        // maxAge: ACCESS_TTL_MS,
-        // });
-        // res.cookie('refresh_token', refreshToken, {
-        // ...cookieBase,
-        // path: '/api/auth/refresh', // 只在刷新接口上发送，缩小暴露面
-        // maxAge: REFRESH_TTL_MS,
-        // });
-
-        const accessToken = signAccessToken(user);
         return res.status(200).json({
             "success": true,
             accessToken,
             "user": {
                 "id": user.id,
                 "name": user.name,
-                "account": user.account,
-                // role: user.role,
+                "account": user.account
             },
         });
     } catch (error) {
@@ -105,7 +68,7 @@ async function login(req, res, next) {
 }
 
 async function logout(req, res, next) {
-    // TODO
+
 }
 
 module.exports = {

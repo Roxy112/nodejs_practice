@@ -1,4 +1,5 @@
-const repository = require("../repositories/userRepository");
+const userRepository = require("../repositories/userRepository");
+const sessionRepository = require("../repositories/sessionRepository");
 const bcrypt = require("bcrypt");
 const crypto = require('crypto');
 
@@ -9,11 +10,12 @@ const {
     signRefreshToken,
     hashToken,
     REFRESH_TTL,
+    SESSION_MAX_TTL,
+    compareHash
 } = require('../utils/tokens');
-const { createSession } = require("../repositories/sessionRepository");
 
 async function register(user) {
-    const account = await repository.getUserByAccount(user.account);
+    const account = await userRepository.getUserByAccount(user.account);
     if (account) {
         const error = new Error("This account is already registered");
         error.status = 409;
@@ -21,7 +23,7 @@ async function register(user) {
     }
     const passwordHash = await bcrypt.hash(user.password, SALT_ROUNDS);
     try {
-        const result = await repository.createUser({
+        const result = await userRepository.createUser({
             "name": user.name,
             "account": user.account,
             "password_hash": passwordHash
@@ -39,7 +41,7 @@ async function register(user) {
 }
 
 async function login(account, password) {
-    const user = await repository.getUserByAccount(account);
+    const user = await userRepository.getUserByAccount(account);
     if (!user) {
         const error = new Error("Invalid credentials");
         error.status = 401;
@@ -55,14 +57,23 @@ async function login(account, password) {
 
     const jti = crypto.randomUUID();
     const sid = crypto.randomUUID();
-    const accessToken = signAccessToken(user);
-    const refreshToken = signRefreshToken(user, sid, jti);
+    const accessToken = signAccessToken(user.id);
+    const refreshToken = signRefreshToken(user.id, sid, jti);
     const hashedRefreshToken = hashToken(refreshToken);
  
-    await createSession({
+    const now = Date.now();
+    const expiresAt = now + REFRESH_TTL * 1000;
+    const sessionExpiresAt = now + SESSION_MAX_TTL * 1000;
+
+    await sessionRepository.createSession({
         sid,
-        hashedRefreshToken,
-        ttlSeconds: REFRESH_TTL,
+        userId: user.id,
+        tokenHash: hashedRefreshToken,
+        jti,
+        createdAt: now,
+        lastRotatedAt: now,
+        expiresAt,
+        sessionExpiresAt,
     });
  
     return {
@@ -77,7 +88,76 @@ async function login(account, password) {
     };
 }
 
+async function refresh(sid, oldToken, userId) {
+    const session = await sessionRepository.getSession(sid);
+    if (!session || !session.tokenHash) {
+        const error = new Error("Session expired or revoked");
+        error.status = 401;
+        throw error;
+    }
+
+    if (session.userId !== userId) {
+        const error = new Error("Invalid refresh token");
+        error.status = 401;
+        throw error;
+    }
+ 
+    const now = Date.now();
+    if (session.sessionExpiresAt <= now) {
+        const error = new Error("Session expired or revoked");
+        error.status = 401;
+        throw error;
+    }
+ 
+
+    const incomingHash = hashToken(oldToken);
+    const storedHash = session.tokenHash;
+    if (!compareHash(storedHash, incomingHash)) {
+        const error = new Error("Refresh token reuse detected");
+        error.status = 401;
+        throw error;
+    }
+
+    const nextExpiresAt = Math.min(now + REFRESH_TTL * 1000, session.sessionExpiresAt);
+    const refreshTtlSeconds = Math.floor((nextExpiresAt - now) / 1000);
+    if (refreshTtlSeconds <= 0) {
+        const error = new Error("Session expired or revoked");
+        error.status = 401;
+        throw error;
+    }
+
+    const accessToken = signAccessToken(userId);
+    const newJti = crypto.randomUUID();
+    const newToken = signRefreshToken(userId, sid, newJti, refreshTtlSeconds);
+
+    const newHash = hashToken(newToken);
+
+    const result = await sessionRepository.refresh(
+        sid,
+        incomingHash,
+        userId,
+        newHash,
+        newJti,
+        now,
+        nextExpiresAt
+    );
+    
+    if (result === -1) {
+        const error = new Error("Session no longer exists");
+        error.status = 401;
+        throw error;
+    }
+    if (result === 0) {
+        const error = new Error("Concurrent refresh conflict or token reused");
+        error.status = 401;
+        throw error;
+    }
+
+    return { newToken, accessToken, refreshTtlSeconds };
+}
+
 module.exports = {
     register,
     login,
+    refresh
 }

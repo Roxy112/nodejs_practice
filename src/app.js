@@ -7,7 +7,11 @@ const userRouter = require("./routes/users");
 const projectRouter = require("./routes/projects");
 const tasksRouter = require("./routes/tasks");
 
+const cookieParser = require("cookie-parser");
+
 const app = express();
+
+app.use(cookieParser());
 
 // 日志中间件
 app.use((req, res, next) => {

@@ -1,6 +1,11 @@
 const service = require("../services/authService");
 
+const { verifyRefreshToken } = require("../utils/tokens");
+
 const { registerSchema, loginSchema } = require("../schemas/user");
+
+const REFRESH_COOKIE_NAME = "refreshToken";
+const REFRESH_COOKIE_PATH = "/api/v1/auth";
 
 async function register(req, res, next) {
     const validation = registerSchema.safeParse(req.body);
@@ -45,12 +50,12 @@ async function login(req, res, next) {
 
         const { user, accessToken, refreshToken, refreshTtlSeconds } = await service.login(account, password);
 
-        res.cookie("refreshToken", refreshToken, {
+        res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
             sameSite: 'lax',
             maxAge: refreshTtlSeconds * 1000,
-            path: '/api/v1/auth/'
+            path: REFRESH_COOKIE_PATH
         });
         
         return res.status(200).json({
@@ -67,6 +72,43 @@ async function login(req, res, next) {
     }
 }
 
+async function refresh(req, res, next) {
+    const oldToken = req.cookies?.[REFRESH_COOKIE_NAME];
+    if (!oldToken) {
+        return res.status(401).json({
+            error: "Refresh token is required"
+        });
+    }
+
+    const payload = verifyRefreshToken(oldToken);
+    if (!payload) {
+        return res.status(401).json({
+            error: "Invalid or expired refresh token"
+        });
+    }
+
+    const sid = payload.sid;        
+    const userId = Number(payload.sub); 
+
+    try {
+        const { newToken, accessToken, refreshTtlSeconds } = await service.refresh(sid, oldToken, userId);
+        res.cookie(REFRESH_COOKIE_NAME, newToken, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "lax",
+            path: REFRESH_COOKIE_PATH,
+            maxAge: refreshTtlSeconds * 1000,
+        });
+ 
+        return res.status(200).json({
+            success: true,
+            accessToken,
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
 async function logout(req, res, next) {
 
 }
@@ -74,5 +116,6 @@ async function logout(req, res, next) {
 module.exports = {
     login,
     register,
-    logout
+    logout,
+    refresh
 };

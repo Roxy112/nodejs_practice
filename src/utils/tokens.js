@@ -18,13 +18,14 @@ const ISSUER = 'taskHub';
 const AUDIENCE = 'taskHub-client';
 const ACCESS_TTL = 15 * 60;
 const REFRESH_TTL = 7 * 24 * 60 * 60;
+const SESSION_MAX_TTL = 30 * 24 * 60 * 60;
 
-function signAccessToken(user) {
-    if (!Number.isSafeInteger(user?.id) || user.id <= 0) {
-        throw new TypeError("user.id must be a positive integer");
+function signAccessToken(userId) {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+        throw new TypeError("userId must be a positive integer");
     }
     return jwt.sign(
-        { sub: String(user.id)}, 
+        { sub: String(userId)}, 
         ACCESS_SECRET,
         { 
             algorithm: "HS256",
@@ -35,9 +36,9 @@ function signAccessToken(user) {
     );
 }
 
-function signRefreshToken(user, sid, jti) {
-    if (!Number.isSafeInteger(user?.id) || user.id <= 0) {
-        throw new TypeError("user.id must be a positive integer");
+function signRefreshToken(userId, sid, jti, ttlSeconds = REFRESH_TTL) {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
+        throw new TypeError("userId must be a positive integer");
     }
     if (typeof sid !== "string" || sid.length === 0) {
         throw new TypeError("sid must be a non-empty string");
@@ -45,8 +46,11 @@ function signRefreshToken(user, sid, jti) {
     if (typeof jti !== "string" || jti.length === 0) {
         throw new TypeError("jti must be a non-empty string");
     }
+    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0) {
+        throw new TypeError("ttlSeconds must be a positive integer");
+    }
     return jwt.sign({ 
-            sub: String(user.id), 
+            sub: String(userId), 
             sid,
             jti,
             type: 'refresh' 
@@ -54,7 +58,7 @@ function signRefreshToken(user, sid, jti) {
         REFRESH_SECRET,
         { 
             algorithm: "HS256",
-            expiresIn: REFRESH_TTL, 
+            expiresIn: ttlSeconds, 
             issuer: ISSUER, 
             audience: AUDIENCE 
         }
@@ -107,6 +111,30 @@ function hashToken(token) {
     return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+function compareHash(storedHash, incomingHash) {
+    if (typeof storedHash !== "string" || typeof incomingHash !== "string") {
+        return false;
+    }
+    if (
+        storedHash.length === 0 ||
+        storedHash.length !== incomingHash.length ||
+        storedHash.length % 2 !== 0 ||
+        !/^[0-9a-f]+$/i.test(storedHash) ||
+        !/^[0-9a-f]+$/i.test(incomingHash)
+    ) {
+        return false;
+    }
+
+    const bufA = Buffer.from(storedHash, 'hex');
+    const bufB = Buffer.from(incomingHash, 'hex');
+
+    if (bufA.length === 0 || bufA.length !== bufB.length) {
+        return false;
+    }
+
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 module.exports = {
     signAccessToken,
     signRefreshToken,
@@ -114,5 +142,7 @@ module.exports = {
     hashToken,
     verifyRefreshToken,
     ACCESS_TTL,
-    REFRESH_TTL
+    REFRESH_TTL,
+    SESSION_MAX_TTL,
+    compareHash
 };

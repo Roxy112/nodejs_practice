@@ -1,7 +1,5 @@
 const service = require("../services/authService");
 
-const { verifyRefreshToken } = require("../utils/tokens");
-
 const { registerSchema, loginSchema } = require("../schemas/user");
 
 const REFRESH_COOKIE_NAME = "refreshToken";
@@ -80,18 +78,8 @@ async function refresh(req, res, next) {
         });
     }
 
-    const payload = verifyRefreshToken(oldToken);
-    if (!payload) {
-        return res.status(401).json({
-            error: "Invalid or expired refresh token"
-        });
-    }
-
-    const sid = payload.sid;        
-    const userId = Number(payload.sub); 
-
     try {
-        const { newToken, accessToken, refreshTtlSeconds } = await service.refresh(sid, oldToken, userId);
+        const { newToken, accessToken, refreshTtlSeconds } = await service.refresh(oldToken);
         res.cookie(REFRESH_COOKIE_NAME, newToken, {
             httpOnly: true,
             secure: process.env.NODE_ENV === "production",
@@ -110,7 +98,23 @@ async function refresh(req, res, next) {
 }
 
 async function logout(req, res, next) {
+    const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME];
 
+    try {
+        if (refreshToken) {
+            await service.logout(refreshToken);
+        }
+        res.clearCookie(REFRESH_COOKIE_NAME, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "lax",
+            path: REFRESH_COOKIE_PATH,
+        });
+
+        return res.status(204).end();
+    } catch (error) {
+        return next(error);
+    }
 }
 
 module.exports = {

@@ -205,9 +205,52 @@ async function deleteSession(sid) {
     return redis.del(buildSessionKey(sid));
 }
 
+const DELETE_SESSION_LUA = `
+    local key = KEYS[1]
+    local expectedTokenHash = ARGV[1]
+    local expectedUserId = tonumber(ARGV[2])
+
+    if not expectedTokenHash or expectedTokenHash == '' or not expectedUserId then
+        return 0
+    end
+
+    local raw = redis.call('GET', key)
+    if not raw then
+        return -1
+    end
+
+    local ok, session = pcall(cjson.decode, raw)
+    if not ok or type(session) ~= 'table' then
+        return -1
+    end
+
+    if type(session.userId) ~= 'number' or type(session.tokenHash) ~= 'string' or session.tokenHash == '' then
+        return -1
+    end
+
+    if session.userId ~= expectedUserId or session.tokenHash ~= expectedTokenHash then
+        return 0
+    end
+
+    redis.call('DEL', key)
+    return 1
+`;
+
+async function deleteSessionIfMatch(sid, tokenHash, userId) {
+    assertNonEmptyString(sid, "sid");
+    assertNonEmptyString(tokenHash, "tokenHash");
+    assertPositiveSafeInteger(userId, "userId");
+
+    return redis.eval(DELETE_SESSION_LUA, {
+        keys: [buildSessionKey(sid)],
+        arguments: [String(tokenHash), String(userId)],
+    });
+}
+
 module.exports = {
     createSession,
     getSession,
     refresh,
-    deleteSession
+    deleteSession,
+    deleteSessionIfMatch
 };

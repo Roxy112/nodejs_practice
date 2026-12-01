@@ -4,6 +4,7 @@ process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "unit_test_re
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcrypt");
+const jwt = require("jsonwebtoken");
 
 const userRepository = require("../../src/repositories/userRepository");
 const sessionRepository = require("../../src/repositories/sessionRepository");
@@ -229,7 +230,7 @@ describe("AuthService", () => {
             );
 
             const before = Date.now();
-            const result = await authService.refresh(sid, oldToken, userId);
+            const result = await authService.refresh(oldToken);
             const after = Date.now();
 
             assert.equal(result.refreshTtlSeconds, REFRESH_TTL);
@@ -282,7 +283,7 @@ describe("AuthService", () => {
                 async () => 1
             );
 
-            const result = await authService.refresh(sid, oldToken, userId);
+            const result = await authService.refresh(oldToken);
 
             assert.ok(result.refreshTtlSeconds > 0 && result.refreshTtlSeconds <= 90);
             const newPayload = verifyRefreshToken(result.newToken);
@@ -294,16 +295,19 @@ describe("AuthService", () => {
         });
 
         it("should throw 401 when session is missing", async (t) => {
-            t.mock.method(sessionRepository, "getSession", async () => null);
+            const oldToken = signRefreshToken(1, "sid-missing", "jti-missing");
+            const getSessionMock = t.mock.method(sessionRepository, "getSession", async () => null);
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
             await assert.rejects(
-                () => authService.refresh("sid-missing", "any-token", 1),
+                () => authService.refresh(oldToken),
                 {
                     message: "Session expired or revoked",
                     status: 401,
                 }
             );
+            assert.equal(getSessionMock.mock.callCount(), 1);
+            assert.deepEqual(getSessionMock.mock.calls[0].arguments, ["sid-missing"]);
             assert.equal(refreshRepoMock.mock.callCount(), 0);
         });
 
@@ -323,7 +327,7 @@ describe("AuthService", () => {
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
             await assert.rejects(
-                () => authService.refresh("sid-mismatch", oldToken, 1),
+                () => authService.refresh(oldToken),
                 {
                     message: "Invalid refresh token",
                     status: 401,
@@ -348,7 +352,7 @@ describe("AuthService", () => {
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
             await assert.rejects(
-                () => authService.refresh("sid-expired", oldToken, 1),
+                () => authService.refresh(oldToken),
                 {
                     message: "Session expired or revoked",
                     status: 401,
@@ -375,7 +379,7 @@ describe("AuthService", () => {
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
             await assert.rejects(
-                () => authService.refresh("sid-reuse", oldToken, 1),
+                () => authService.refresh(oldToken),
                 {
                     message: "Refresh token reuse detected",
                     status: 401,
@@ -401,7 +405,7 @@ describe("AuthService", () => {
             t.mock.method(sessionRepository, "refresh", async () => -1);
 
             await assert.rejects(
-                () => authService.refresh("sid-gone", oldToken, 2),
+                () => authService.refresh(oldToken),
                 {
                     message: "Session no longer exists",
                     status: 401,
@@ -426,11 +430,107 @@ describe("AuthService", () => {
             t.mock.method(sessionRepository, "refresh", async () => 0);
 
             await assert.rejects(
-                () => authService.refresh("sid-conflict", oldToken, 2),
+                () => authService.refresh(oldToken),
                 {
                     message: "Concurrent refresh conflict or token reused",
                     status: 401,
                 }
+            );
+        });
+
+        it("should throw 401 and skip sessionRepository when refresh token is invalid or expired", async (t) => {
+            const getSessionMock = t.mock.method(sessionRepository, "getSession", async () => null);
+            const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
+            const expiredToken = jwt.sign(
+                { sub: "1", sid: "sid-exp", jti: "jti-exp", type: "refresh" },
+                process.env.JWT_REFRESH_SECRET,
+                { algorithm: "HS256", expiresIn: -10, issuer: "taskHub", audience: "taskHub-client" }
+            );
+
+            for (const badToken of ["not.a.jwt", expiredToken]) {
+                await assert.rejects(
+                    () => authService.refresh(badToken),
+                    { message: "Invalid or expired refresh token", status: 401 }
+                );
+            }
+            assert.equal(getSessionMock.mock.callCount(), 0);
+            assert.equal(refreshRepoMock.mock.callCount(), 0);
+        });
+    });
+
+    describe("logout", () => {
+        it("should return false and skip Redis when refreshToken is missing, blank, non-string, malformed, or expired", async (t) => {
+            const deleteMock = t.mock.method(
+                sessionRepository,
+                "deleteSessionIfMatch",
+                async () => 1
+            );
+            const expiredToken = jwt.sign(
+                { sub: "7", sid: "sid-exp-logout", jti: "jti-exp-logout", type: "refresh" },
+                process.env.JWT_REFRESH_SECRET,
+                { algorithm: "HS256", expiresIn: -10, issuer: "taskHub", audience: "taskHub-client" }
+            );
+
+            for (const input of [undefined, null, "", "   ", 123, "not.a.valid.jwt", expiredToken]) {
+                const revoked = await authService.logout(input);
+                assert.equal(revoked, false);
+            }
+            assert.equal(deleteMock.mock.callCount(), 0);
+        });
+
+        it("should delete matching session and return true when deleteSessionIfMatch returns 1", async (t) => {
+            const userId = 21;
+            const sid = "sid-logout-ok";
+            const refreshToken = signRefreshToken(userId, sid, "jti-logout-ok");
+            const deleteMock = t.mock.method(
+                sessionRepository,
+                "deleteSessionIfMatch",
+                async () => 1
+            );
+
+            const revoked = await authService.logout(refreshToken);
+
+            assert.equal(revoked, true);
+            assert.equal(deleteMock.mock.callCount(), 1);
+            assert.deepEqual(deleteMock.mock.calls[0].arguments, [
+                sid,
+                hashToken(refreshToken),
+                userId,
+            ]);
+        });
+
+        it("should return false idempotently when deleteSessionIfMatch returns -1 or 0", async (t) => {
+            const refreshToken = signRefreshToken(22, "sid-logout-idempotent", "jti-1");
+            let nextResult = -1;
+            t.mock.method(sessionRepository, "deleteSessionIfMatch", async () => nextResult);
+
+            assert.equal(await authService.logout(refreshToken), false);
+            nextResult = 0;
+            assert.equal(await authService.logout(refreshToken), false);
+        });
+
+        it("should throw 500 when deleteSessionIfMatch returns an unexpected result", async (t) => {
+            const refreshToken = signRefreshToken(23, "sid-logout-unexpected", "jti-1");
+            t.mock.method(sessionRepository, "deleteSessionIfMatch", async () => 99);
+
+            await assert.rejects(
+                () => authService.logout(refreshToken),
+                {
+                    message: "Failed to delete session: unexpected result (99)",
+                    status: 500,
+                }
+            );
+        });
+
+        it("should propagate error when Redis deleteSessionIfMatch fails", async (t) => {
+            const refreshToken = signRefreshToken(24, "sid-logout-redis-err", "jti-1");
+            t.mock.method(sessionRepository, "deleteSessionIfMatch", async () => {
+                throw new Error("Redis unavailable");
+            });
+
+            await assert.rejects(
+                () => authService.logout(refreshToken),
+                { message: "Redis unavailable" }
             );
         });
     });

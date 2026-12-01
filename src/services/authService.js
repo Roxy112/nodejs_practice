@@ -8,6 +8,7 @@ const SALT_ROUNDS = 12;
 const {
     signAccessToken,
     signRefreshToken,
+    verifyRefreshToken,
     hashToken,
     REFRESH_TTL,
     SESSION_MAX_TTL,
@@ -65,7 +66,7 @@ async function login(account, password) {
     const expiresAt = now + REFRESH_TTL * 1000;
     const sessionExpiresAt = now + SESSION_MAX_TTL * 1000;
 
-    await sessionRepository.createSession({
+    const result = await sessionRepository.createSession({
         sid,
         userId: user.id,
         tokenHash: hashedRefreshToken,
@@ -75,20 +76,44 @@ async function login(account, password) {
         expiresAt,
         sessionExpiresAt,
     });
- 
-    return {
-        user: {
-            id: user.id,
-            name: user.name,
-            account: user.account,
-        },
-        accessToken,
-        refreshToken,
-        refreshTtlSeconds: REFRESH_TTL,
-    };
+
+    if (result === null) {
+        const error = new Error("Failed to create session: session ID already exists");
+        error.status = 500;
+        throw error;
+    }
+
+    if (result === "OK") {
+        return {
+            user: {
+                id: user.id,
+                name: user.name,
+                account: user.account,
+            },
+            accessToken,
+            refreshToken,
+            refreshTtlSeconds: REFRESH_TTL,
+        };
+    }
+
+    else {
+        const error = new Error(`Failed to create session: unexpected result (${String(result)})`);
+        error.status = 500;
+        throw error;
+    }
 }
 
-async function refresh(sid, oldToken, userId) {
+async function refresh(oldToken) {
+    const payload = verifyRefreshToken(oldToken);
+    if (!payload) {
+        const error = new Error("Invalid or expired refresh token");
+        error.status = 401;
+        throw error;
+    }
+    
+    const sid = payload.sid;        
+    const userId = Number(payload.sub); 
+
     const session = await sessionRepository.getSession(sid);
     if (!session || !session.tokenHash) {
         const error = new Error("Session expired or revoked");
@@ -153,11 +178,49 @@ async function refresh(sid, oldToken, userId) {
         throw error;
     }
 
-    return { newToken, accessToken, refreshTtlSeconds };
+    if (result === 1) {
+        return { newToken, accessToken, refreshTtlSeconds };
+    }
+    
+    if (result !== 1) {
+        const error = new Error(`Failed to rotate session: unexpected result (${String(result)})`);
+        error.status = 500;
+        throw error;
+    }
+}
+
+async function logout(refreshToken) {
+    if (typeof refreshToken !== "string" || refreshToken.trim().length === 0) {
+        return false;
+    }
+
+    const payload = verifyRefreshToken(refreshToken);
+    if (!payload) {
+        return false;
+    }
+
+    const sid = payload.sid;        
+    const userId = Number(payload.sub); 
+    const tokenHash = hashToken(refreshToken);
+
+    const result = await sessionRepository.deleteSessionIfMatch(sid, tokenHash, userId);
+
+    if (result === -1 || result === 0) {
+        return false;
+    }
+
+    if (result === 1) {
+        return true;
+    }
+    
+    const error = new Error(`Failed to delete session: unexpected result (${String(result)})`);
+    error.status = 500;
+    throw error;
 }
 
 module.exports = {
     register,
     login,
-    refresh
+    refresh,
+    logout
 }

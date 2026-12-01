@@ -50,6 +50,20 @@ function parseSetCookie(setCookieHeader) {
     return { name, value, pair, attrs };
 }
 
+function assertRefreshCookieCleared(res) {
+    const cookie = parseSetCookie(findRefreshSetCookie(res));
+    assert.equal(cookie.name, "refreshToken");
+    assert.equal(cookie.value, "");
+    assert.equal(cookie.attrs.httponly, true);
+    assert.equal(cookie.attrs.path, "/api/v1/auth");
+    assert.equal(String(cookie.attrs.samesite).toLowerCase(), "lax");
+    const expiresMs = Date.parse(cookie.attrs.expires);
+    assert.ok(
+        Number.isFinite(expiresMs) && expiresMs <= Date.now(),
+        `Expected expired cookie, got ${cookie.attrs.expires}`
+    );
+}
+
 async function registerAndLogin({
     name = "Alice",
     account = "alice@example.com",
@@ -506,14 +520,159 @@ describe("Auth API", () => {
     });
 
     describe("POST /api/v1/auth/logout", () => {
-        it("should return 401 when Authorization header is missing", async () => {
-            const res = await request(app).post("/api/v1/auth/logout");
-            assert.equal(res.status, 401);
-            assert.equal(res.body.message, "Not Provided Authentication Token");
+        it("should revoke Redis session, clear refreshToken cookie, and invalidate subsequent refresh", async () => {
+            const { refreshToken, cookiePair } = await registerAndLogin();
+            const payload = verifyRefreshToken(refreshToken);
+            assert.ok(await sessionRepository.getSession(payload.sid));
+
+            const logoutRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [cookiePair]);
+
+            assert.equal(logoutRes.status, 204);
+            assert.equal(logoutRes.text, "");
+            assertRefreshCookieCleared(logoutRes);
+            assert.equal(await sessionRepository.getSession(payload.sid), null);
+            assert.equal(await redis.get(`${SESSION_KEY_PREFIX}${payload.sid}`), null);
+
+            const refreshAfterLogout = await request(app)
+                .post("/api/v1/auth/refresh")
+                .set("Cookie", [cookiePair]);
+            assert.equal(refreshAfterLogout.status, 401);
+            assert.equal(refreshAfterLogout.body.error, "Session expired or revoked");
         });
 
-        it.skip("should revoke Redis session and clear refreshToken cookie (pending controller.logout implementation)", async () => {
-            // Enable once src/controllers/authController.js implements logout.
+        it("should be idempotent without cookie, on repeated logout, and on concurrent logout", async () => {
+            const noCookieRes = await request(app).post("/api/v1/auth/logout");
+            assert.equal(noCookieRes.status, 204);
+            assertRefreshCookieCleared(noCookieRes);
+
+            const first = await registerAndLogin({ account: "repeat.logout@example.com" });
+            const firstPayload = verifyRefreshToken(first.refreshToken);
+            const res1 = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [first.cookiePair]);
+            const res2 = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [first.cookiePair]);
+            assert.equal(res1.status, 204);
+            assert.equal(res2.status, 204);
+            assertRefreshCookieCleared(res1);
+            assertRefreshCookieCleared(res2);
+            assert.equal(await sessionRepository.getSession(firstPayload.sid), null);
+
+            const second = await registerAndLogin({ account: "concurrent.logout@example.com" });
+            const secondPayload = verifyRefreshToken(second.refreshToken);
+            const [resA, resB] = await Promise.all([
+                request(app).post("/api/v1/auth/logout").set("Cookie", [second.cookiePair]),
+                request(app).post("/api/v1/auth/logout").set("Cookie", [second.cookiePair]),
+            ]);
+            assert.equal(resA.status, 204);
+            assert.equal(resB.status, 204);
+            assertRefreshCookieCleared(resA);
+            assertRefreshCookieCleared(resB);
+            assert.equal(await sessionRepository.getSession(secondPayload.sid), null);
+        });
+
+        it("should clear cookie and return 204 without revoking active session for malformed, wrong-type, or expired tokens", async () => {
+            const { accessToken, refreshToken, user } = await registerAndLogin();
+            const activePayload = verifyRefreshToken(refreshToken);
+
+            const malformedRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", ["refreshToken=not.a.valid.jwt"]);
+            assert.equal(malformedRes.status, 204);
+            assertRefreshCookieCleared(malformedRes);
+
+            const accessAsRefreshRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [`refreshToken=${accessToken}`]);
+            assert.equal(accessAsRefreshRes.status, 204);
+            assertRefreshCookieCleared(accessAsRefreshRes);
+
+            const expiredRefresh = jwt.sign(
+                { sub: String(user.id), sid: activePayload.sid, jti: activePayload.jti, type: "refresh" },
+                process.env.JWT_REFRESH_SECRET,
+                { algorithm: "HS256", expiresIn: -10, issuer: "taskHub", audience: "taskHub-client" }
+            );
+            const expiredRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [`refreshToken=${expiredRefresh}`]);
+            assert.equal(expiredRes.status, 204);
+            assertRefreshCookieCleared(expiredRes);
+
+            const activeSession = await sessionRepository.getSession(activePayload.sid);
+            assert.ok(activeSession);
+            assert.equal(activeSession.tokenHash, hashToken(refreshToken));
+        });
+
+        it("should clear cookie and return 204 without revoking active session when tokenHash or userId mismatches", async () => {
+            const { user, refreshToken: initialToken, cookiePair: oldCookiePair } = await registerAndLogin();
+            const initialPayload = verifyRefreshToken(initialToken);
+
+            const refreshRes = await request(app)
+                .post("/api/v1/auth/refresh")
+                .set("Cookie", [oldCookiePair]);
+            assert.equal(refreshRes.status, 200);
+            const newCookie = parseSetCookie(findRefreshSetCookie(refreshRes));
+
+            const staleLogoutRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [oldCookiePair]);
+            assert.equal(staleLogoutRes.status, 204);
+            assertRefreshCookieCleared(staleLogoutRes);
+
+            const sessionAfterStale = await sessionRepository.getSession(initialPayload.sid);
+            assert.ok(sessionAfterStale);
+            assert.equal(sessionAfterStale.tokenHash, hashToken(newCookie.value));
+
+            const wrongUserToken = jwt.sign(
+                { sub: String(user.id + 999), sid: initialPayload.sid, jti: "jti-other", type: "refresh" },
+                process.env.JWT_REFRESH_SECRET,
+                { algorithm: "HS256", expiresIn: 300, issuer: "taskHub", audience: "taskHub-client" }
+            );
+            const wrongUserLogoutRes = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [`refreshToken=${wrongUserToken}`]);
+            assert.equal(wrongUserLogoutRes.status, 204);
+            assertRefreshCookieCleared(wrongUserLogoutRes);
+
+            const sessionAfterWrongUser = await sessionRepository.getSession(initialPayload.sid);
+            assert.ok(sessionAfterWrongUser);
+            assert.equal(sessionAfterWrongUser.userId, user.id);
+            assert.equal(sessionAfterWrongUser.tokenHash, hashToken(newCookie.value));
+        });
+
+        it("should return 500 and preserve refreshToken cookie when Redis operation throws", async (t) => {
+            const { refreshToken, cookiePair } = await registerAndLogin();
+            const payload = verifyRefreshToken(refreshToken);
+            t.mock.method(sessionRepository, "deleteSessionIfMatch", async () => {
+                throw new Error("Redis connection refused");
+            });
+
+            const res = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [cookiePair]);
+
+            assert.equal(res.status, 500);
+            assert.equal(res.body.error, "Internal Server Error");
+            assert.equal(findRefreshSetCookie(res), null);
+            assert.ok(await sessionRepository.getSession(payload.sid));
+        });
+
+        it("should return 500 and preserve refreshToken cookie when deleteSessionIfMatch returns unexpected value", async (t) => {
+            const { refreshToken, cookiePair } = await registerAndLogin();
+            const payload = verifyRefreshToken(refreshToken);
+            t.mock.method(sessionRepository, "deleteSessionIfMatch", async () => 99);
+
+            const res = await request(app)
+                .post("/api/v1/auth/logout")
+                .set("Cookie", [cookiePair]);
+
+            assert.equal(res.status, 500);
+            assert.equal(res.body.error, "Internal Server Error");
+            assert.equal(findRefreshSetCookie(res), null);
+            assert.ok(await sessionRepository.getSession(payload.sid));
         });
     });
 });

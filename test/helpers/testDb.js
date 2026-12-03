@@ -42,6 +42,13 @@ async function setupTestDb() {
 
     const conn = await mysql.createConnection(config);
     try {
+        await conn.query(`
+            SET FOREIGN_KEY_CHECKS = 0;
+            DROP TABLE IF EXISTS \`task\`;
+            DROP TABLE IF EXISTS \`project\`;
+            DROP TABLE IF EXISTS \`user\`;
+            SET FOREIGN_KEY_CHECKS = 1;
+        `);
         const schemaPath = path.resolve(__dirname, "../../scripts/schema.sql");
         const schemaSql = await fs.readFile(schemaPath, "utf8");
         await conn.query(schemaSql);

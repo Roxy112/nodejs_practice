@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     `role` ENUM('admin', 'user') NOT NULL DEFAULT 'user' COMMENT '用户角色',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `auth_version` INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '认证版本号',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_account` (`account`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

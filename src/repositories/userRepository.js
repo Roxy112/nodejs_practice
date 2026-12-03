@@ -83,20 +83,21 @@ async function updateUser(id, user, conn = null) {
     return { id, name, account };
 }
 
-async function changePassword(id, password_hash, conn = null) {
+async function changePassword(id, password_hash, auth_version, conn = null) {
     const executor = conn ?? db.pool;
 
     const [result] = await executor.execute(
         `UPDATE \`user\`
-        SET password_hash = ?,
-        auth_version = auth_version + 1 
-        WHERE id = ?;`,
-        [password_hash, id]
+            SET password_hash = ?,
+            auth_version = auth_version + 1 
+        WHERE id = ?
+            AND auth_version = ?;`,
+        [password_hash, id, auth_version]
     );
 
     if (result.affectedRows === 0) {
-        const err = new Error("User not found or unauthorized");
-        err.status = 404;
+        const err = new Error("The user information has been modified");
+        err.status = 409;
         throw err;
     }
 

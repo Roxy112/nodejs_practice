@@ -53,6 +53,7 @@ async function changePassword(id, password, oldPassword) {
         error.status = 401;
         throw error;
     }
+    const oldVersion = user.auth_version;
 
     if (password === oldPassword) {
         const error = new Error("The old password cannot be the same as the new password");
@@ -62,7 +63,7 @@ async function changePassword(id, password, oldPassword) {
     
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
-    await userRepository.changePassword(id, passwordHash);
+    await userRepository.changePassword(id, passwordHash, oldVersion);
 
     const newUser = await userRepository.getUserById(id);
 
@@ -104,7 +105,8 @@ async function changePassword(id, password, oldPassword) {
     }
 
     else {
-        const error = new Error(`Failed to create session: unexpected result (${String(result)})`);
+        const error = new Error(`Failed to create session: unexpected result (${String(result)}), 
+            change password success, should login again`);
         error.status = 500;
         throw error;
     }   

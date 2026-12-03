@@ -22,19 +22,19 @@ async function createUser(user, conn = null) {
 
 async function getUserByAccount(account, conn = null) {
     const executor = conn ?? db.pool;
-        const [result] = await executor.execute(
-            `SELECT id, name, account, password_hash, created_at 
-            FROM \`user\` WHERE account = ?;`,
-            [account]
-        );
+    const [result] = await executor.execute(
+        `SELECT id, name, account, password_hash, created_at, auth_version 
+        FROM \`user\` WHERE account = ?;`,
+        [account]
+    );
     
-        return result[0] ?? null;
+    return result[0] ?? null;
 }
 
 async function getUserById(id, conn = null) {
     const executor = conn ?? db.pool;
     const [result] = await executor.execute(
-        `SELECT id, name, account, password_hash, created_at 
+        `SELECT id, name, account, password_hash, created_at, auth_version 
         FROM \`user\` WHERE id = ?;`,
         [id]
     );
@@ -88,7 +88,8 @@ async function changePassword(id, password_hash, conn = null) {
 
     const [result] = await executor.execute(
         `UPDATE \`user\`
-        SET password_hash = ? 
+        SET password_hash = ?,
+        auth_version = auth_version + 1 
         WHERE id = ?;`,
         [password_hash, id]
     );

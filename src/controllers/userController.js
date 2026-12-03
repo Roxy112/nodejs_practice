@@ -2,6 +2,9 @@ const service = require("../services/userService");
 
 const { userSchema, changePasswordSchema } = require("../schemas/user");
 
+const REFRESH_COOKIE_NAME = "refreshToken";
+const REFRESH_COOKIE_PATH = "/api/v1/auth";
+
 async function getUser(req, res, next) {
     const id = Number(req.user.userId);
     if (!Number.isInteger(id) || id <= 0) {
@@ -72,10 +75,19 @@ async function changePassword(req, res, next) {
 
     try {
         const { password, oldPassword } = validation.data;
-        await service.changePassword(id, password, oldPassword);
+        const { refreshToken, accessToken, refreshTtlSeconds } = await service.changePassword(id, password, oldPassword);
+
+        res.cookie(REFRESH_COOKIE_NAME, refreshToken, {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === "production",
+            sameSite: "lax",
+            path: REFRESH_COOKIE_PATH,
+            maxAge: refreshTtlSeconds * 1000,
+        });
+ 
         return res.status(200).json({
-            "success": true,
-            "message": "OK"
+            success: true,
+            accessToken,
         });
     } catch (error) {
         next(error);

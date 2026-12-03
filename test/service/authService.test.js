@@ -118,6 +118,7 @@ describe("AuthService", () => {
                 name: "Bob",
                 account: "bob@example.com",
                 password_hash: passwordHash,
+                auth_version: 1,
             }));
             const createSessionMock = t.mock.method(
                 sessionRepository,
@@ -154,6 +155,7 @@ describe("AuthService", () => {
             assert.equal(sessionArg.lastRotatedAt, sessionArg.createdAt);
             assert.equal(sessionArg.expiresAt, sessionArg.createdAt + REFRESH_TTL * 1000);
             assert.equal(sessionArg.sessionExpiresAt, sessionArg.createdAt + SESSION_MAX_TTL * 1000);
+            assert.equal(sessionArg.authVersion, 1);
         });
 
         it("should throw 401 when account does not exist", async (t) => {
@@ -183,6 +185,7 @@ describe("AuthService", () => {
                 name: "Bob",
                 account: "bob@example.com",
                 password_hash: passwordHash,
+                auth_version: 1,
             }));
             const createSessionMock = t.mock.method(
                 sessionRepository,
@@ -213,6 +216,10 @@ describe("AuthService", () => {
             const baseNow = Date.now();
             const sessionExpiresAt = baseNow + SESSION_MAX_TTL * 1000;
 
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: userId,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid,
                 userId,
@@ -222,6 +229,7 @@ describe("AuthService", () => {
                 lastRotatedAt: baseNow - 10_000,
                 expiresAt: baseNow + REFRESH_TTL * 1000,
                 sessionExpiresAt,
+                authVersion: 1,
             }));
             const refreshRepoMock = t.mock.method(
                 sessionRepository,
@@ -267,6 +275,10 @@ describe("AuthService", () => {
             const baseNow = Date.now();
             const sessionExpiresAt = baseNow + 90 * 1000;
 
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: userId,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid,
                 userId,
@@ -276,6 +288,7 @@ describe("AuthService", () => {
                 lastRotatedAt: baseNow - 60 * 1000,
                 expiresAt: sessionExpiresAt,
                 sessionExpiresAt,
+                authVersion: 1,
             }));
             const refreshRepoMock = t.mock.method(
                 sessionRepository,
@@ -296,6 +309,10 @@ describe("AuthService", () => {
 
         it("should throw 401 when session is missing", async (t) => {
             const oldToken = signRefreshToken(1, "sid-missing", "jti-missing");
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 1,
+                auth_version: 1,
+            }));
             const getSessionMock = t.mock.method(sessionRepository, "getSession", async () => null);
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
@@ -314,6 +331,10 @@ describe("AuthService", () => {
         it("should throw 401 when session.userId does not match userId", async (t) => {
             const oldToken = signRefreshToken(1, "sid-mismatch", "jti-1");
             const now = Date.now();
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 1,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid: "sid-mismatch",
                 userId: 999,
@@ -323,6 +344,7 @@ describe("AuthService", () => {
                 lastRotatedAt: now - 1000,
                 expiresAt: now + 60_000,
                 sessionExpiresAt: now + 120_000,
+                authVersion: 1,
             }));
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
@@ -339,6 +361,10 @@ describe("AuthService", () => {
         it("should throw 401 when sessionExpiresAt is already in the past", async (t) => {
             const oldToken = signRefreshToken(1, "sid-expired", "jti-1");
             const now = Date.now();
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 1,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid: "sid-expired",
                 userId: 1,
@@ -348,6 +374,7 @@ describe("AuthService", () => {
                 lastRotatedAt: now - 10_000,
                 expiresAt: now + 60_000,
                 sessionExpiresAt: now - 1000,
+                authVersion: 1,
             }));
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
@@ -366,6 +393,10 @@ describe("AuthService", () => {
             const newerToken = signRefreshToken(1, "sid-reuse", "jti-new");
             const now = Date.now();
 
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 1,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid: "sid-reuse",
                 userId: 1,
@@ -375,6 +406,7 @@ describe("AuthService", () => {
                 lastRotatedAt: now - 5_000,
                 expiresAt: now + 60_000,
                 sessionExpiresAt: now + 120_000,
+                authVersion: 1,
             }));
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
 
@@ -392,6 +424,10 @@ describe("AuthService", () => {
             const oldToken = signRefreshToken(2, "sid-gone", "jti-1");
             const now = Date.now();
 
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 2,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid: "sid-gone",
                 userId: 2,
@@ -401,6 +437,7 @@ describe("AuthService", () => {
                 lastRotatedAt: now - 1000,
                 expiresAt: now + 60_000,
                 sessionExpiresAt: now + 120_000,
+                authVersion: 1,
             }));
             t.mock.method(sessionRepository, "refresh", async () => -1);
 
@@ -417,6 +454,10 @@ describe("AuthService", () => {
             const oldToken = signRefreshToken(2, "sid-conflict", "jti-1");
             const now = Date.now();
 
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: 2,
+                auth_version: 1,
+            }));
             t.mock.method(sessionRepository, "getSession", async () => ({
                 sid: "sid-conflict",
                 userId: 2,
@@ -426,6 +467,7 @@ describe("AuthService", () => {
                 lastRotatedAt: now - 1000,
                 expiresAt: now + 60_000,
                 sessionExpiresAt: now + 120_000,
+                authVersion: 1,
             }));
             t.mock.method(sessionRepository, "refresh", async () => 0);
 
@@ -439,6 +481,10 @@ describe("AuthService", () => {
         });
 
         it("should throw 401 and skip sessionRepository when refresh token is invalid or expired", async (t) => {
+            const getUserMock = t.mock.method(userRepository, "getUserById", async () => ({
+                id: 1,
+                auth_version: 1,
+            }));
             const getSessionMock = t.mock.method(sessionRepository, "getSession", async () => null);
             const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
             const expiredToken = jwt.sign(
@@ -453,7 +499,66 @@ describe("AuthService", () => {
                     { message: "Invalid or expired refresh token", status: 401 }
                 );
             }
+            assert.equal(getUserMock.mock.callCount(), 0);
             assert.equal(getSessionMock.mock.callCount(), 0);
+            assert.equal(refreshRepoMock.mock.callCount(), 0);
+        });
+
+        it("should throw 401 and skip rotation when auth_version mismatches", async (t) => {
+            const userId = 12;
+            const sid = "sid-stale-version";
+            const oldToken = signRefreshToken(userId, sid, "jti-stale");
+            const now = Date.now();
+
+            t.mock.method(userRepository, "getUserById", async () => ({
+                id: userId,
+                auth_version: 2,
+            }));
+            t.mock.method(sessionRepository, "getSession", async () => ({
+                sid,
+                userId,
+                tokenHash: hashToken(oldToken),
+                jti: "jti-stale",
+                createdAt: now - 10_000,
+                lastRotatedAt: now - 10_000,
+                expiresAt: now + 60_000,
+                sessionExpiresAt: now + 120_000,
+                authVersion: 1,
+            }));
+            const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
+
+            await assert.rejects(
+                () => authService.refresh(oldToken),
+                {
+                    message: "auth version expired",
+                    status: 401,
+                }
+            );
+            assert.equal(refreshRepoMock.mock.callCount(), 0);
+        });
+
+        it("should throw 401 and skip rotation when user does not exist", async (t) => {
+            const oldToken = signRefreshToken(999, "sid-no-user", "jti-no-user");
+            const now = Date.now();
+
+            t.mock.method(userRepository, "getUserById", async () => null);
+            t.mock.method(sessionRepository, "getSession", async () => ({
+                sid: "sid-no-user",
+                userId: 999,
+                tokenHash: hashToken(oldToken),
+                jti: "jti-no-user",
+                createdAt: now - 10_000,
+                lastRotatedAt: now - 10_000,
+                expiresAt: now + 60_000,
+                sessionExpiresAt: now + 120_000,
+                authVersion: 1,
+            }));
+            const refreshRepoMock = t.mock.method(sessionRepository, "refresh", async () => 1);
+
+            await assert.rejects(
+                () => authService.refresh(oldToken),
+                { status: 401 }
+            );
             assert.equal(refreshRepoMock.mock.callCount(), 0);
         });
     });

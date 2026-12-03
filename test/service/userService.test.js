@@ -46,8 +46,9 @@ describe("UserService", () => {
             assert.deepEqual(getUserMock.mock.calls[1].arguments, [7]);
 
             assert.equal(changePwdMock.mock.callCount(), 1);
-            const [updatedUserId, newPasswordHash] = changePwdMock.mock.calls[0].arguments;
+            const [updatedUserId, newPasswordHash, passedAuthVersion] = changePwdMock.mock.calls[0].arguments;
             assert.equal(updatedUserId, 7);
+            assert.equal(passedAuthVersion, 1);
             assert.notEqual(newPasswordHash, newPassword);
             assert.equal(await bcrypt.compare(newPassword, newPasswordHash), true);
 
@@ -159,6 +160,72 @@ describe("UserService", () => {
                     status: 500,
                 }
             );
+        });
+
+        it("should allow only one concurrent changePassword call to succeed and reject the other with 409", async (t) => {
+            const oldPassword = "OldPass123";
+            const passwordA = "NewPassA1";
+            const passwordB = "NewPassB2";
+            const userRow = {
+                id: 7,
+                name: "Bob",
+                account: "bob@example.com",
+                password_hash: await bcrypt.hash(oldPassword, 4),
+                auth_version: 1,
+            };
+
+            let initialReads = 0;
+            let releaseBoth;
+            const bothRead = new Promise((resolve) => {
+                releaseBoth = resolve;
+            });
+
+            t.mock.method(userRepository, "getUserById", async () => {
+                const snapshot = { ...userRow };
+                if (initialReads < 2) {
+                    initialReads += 1;
+                    if (initialReads === 2) {
+                        releaseBoth();
+                    } else {
+                        await bothRead;
+                    }
+                }
+                return snapshot;
+            });
+
+            t.mock.method(userRepository, "changePassword", async (id, passwordHash, authVersion) => {
+                if (id !== userRow.id || authVersion !== userRow.auth_version) {
+                    const err = new Error("The user information has been modified");
+                    err.status = 409;
+                    throw err;
+                }
+                userRow.password_hash = passwordHash;
+                userRow.auth_version += 1;
+                return true;
+            });
+
+            const createSessionMock = t.mock.method(sessionRepository, "createSession", async () => "OK");
+
+            const [resultA, resultB] = await Promise.allSettled([
+                userService.changePassword(7, passwordA, oldPassword),
+                userService.changePassword(7, passwordB, oldPassword),
+            ]);
+
+            const fulfilled = [resultA, resultB].filter((item) => item.status === "fulfilled");
+            const rejected = [resultA, resultB].filter((item) => item.status === "rejected");
+            assert.equal(fulfilled.length, 1);
+            assert.equal(rejected.length, 1);
+            assert.equal(rejected[0].reason.status, 409);
+            assert.equal(rejected[0].reason.message, "The user information has been modified");
+
+            assert.equal(userRow.auth_version, 2);
+            assert.equal(createSessionMock.mock.callCount(), 1);
+            assert.equal(createSessionMock.mock.calls[0].arguments[0].authVersion, 2);
+
+            const winnerPassword = resultA.status === "fulfilled" ? passwordA : passwordB;
+            const loserPassword = resultA.status === "fulfilled" ? passwordB : passwordA;
+            assert.equal(await bcrypt.compare(winnerPassword, userRow.password_hash), true);
+            assert.equal(await bcrypt.compare(loserPassword, userRow.password_hash), false);
         });
     });
 });

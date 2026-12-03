@@ -7,6 +7,7 @@ const { setupTestDb, cleanTestDb, teardownTestDb } = require("../helpers/testDb"
 const { setupTestRedis, cleanTestRedis, teardownTestRedis } = require("../helpers/testRedis");
 
 const app = require("../../src/app");
+const { redis } = require("../../src/config/redis");
 const userRepository = require("../../src/repositories/userRepository");
 const sessionRepository = require("../../src/repositories/sessionRepository");
 const {
@@ -15,6 +16,8 @@ const {
     hashToken,
     REFRESH_TTL,
 } = require("../../src/utils/tokens");
+
+const SESSION_KEY_PREFIX = "taskhub:refresh:session:";
 
 function getSetCookieHeaders(res) {
     const raw = res.headers["set-cookie"];
@@ -373,5 +376,123 @@ describe("PATCH /api/v1/users/me/password (Session Revocation)", () => {
             .post("/api/v1/auth/refresh")
             .set("Cookie", [session.cookiePair]);
         assert.equal(refreshRes.status, 200);
+    });
+
+    it("should allow only one request to succeed during concurrent password changes via optimistic locking", async (t) => {
+        const account = "concurrent.pwd@example.com";
+        const oldPassword = "Password123";
+        const passwordA = "NewPasswordA1";
+        const passwordB = "NewPasswordB2";
+
+        await registerUser({ name: "Concurrent User", account, password: oldPassword });
+        const initial = await loginUser({ account, password: oldPassword });
+        const beforeVersion = (await userRepository.getUserById(initial.user.id)).auth_version;
+
+        // Synchronize the initial user read so both requests observe the same auth_version
+        // and race on the real SQL UPDATE ... WHERE id = ? AND auth_version = ?.
+        const originalGetUserById = userRepository.getUserById;
+        let initialReads = 0;
+        let releaseBoth;
+        const bothRead = new Promise((resolve) => {
+            releaseBoth = resolve;
+        });
+
+        t.mock.method(userRepository, "getUserById", async (...args) => {
+            const user = await originalGetUserById(...args);
+            if (args[0] === initial.user.id && initialReads < 2) {
+                initialReads += 1;
+                if (initialReads === 2) {
+                    releaseBoth();
+                } else {
+                    const timer = setTimeout(releaseBoth, 5000);
+                    timer.unref();
+                    await bothRead;
+                    clearTimeout(timer);
+                }
+            }
+            return user;
+        });
+
+        const [resA, resB] = await Promise.all([
+            request(app)
+                .patch("/api/v1/users/me/password")
+                .set("Authorization", `Bearer ${initial.accessToken}`)
+                .send({ oldPassword, password: passwordA }),
+            request(app)
+                .patch("/api/v1/users/me/password")
+                .set("Authorization", `Bearer ${initial.accessToken}`)
+                .send({ oldPassword, password: passwordB }),
+        ]);
+
+        assert.equal(initialReads, 2, "Expected both requests to read the initial user snapshot");
+        const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+        assert.deepEqual(statuses, [200, 409]);
+
+        const aWon = resA.status === 200;
+        const winnerRes = aWon ? resA : resB;
+        const loserRes = aWon ? resB : resA;
+        const winnerPassword = aWon ? passwordA : passwordB;
+        const loserPassword = aWon ? passwordB : passwordA;
+
+        // Losing request must fail with 409 and must not issue a refresh cookie
+        assert.equal(loserRes.status, 409);
+        assert.equal(loserRes.body.error, "The user information has been modified");
+        assert.equal(findLastRefreshSetCookie(loserRes), null);
+
+        // Winning request must issue valid tokens and increment auth_version exactly once
+        assert.equal(winnerRes.body.success, true);
+        assert.equal(Number(verifyAccessToken(winnerRes.body.accessToken).sub), initial.user.id);
+
+        const winnerCookie = parseSetCookie(findLastRefreshSetCookie(winnerRes));
+        const winnerRefreshPayload = verifyRefreshToken(winnerCookie.value);
+        assert.ok(winnerRefreshPayload);
+        assert.equal(Number(winnerRefreshPayload.sub), initial.user.id);
+
+        const afterUser = await userRepository.getUserById(initial.user.id);
+        assert.equal(afterUser.auth_version, beforeVersion + 1);
+
+        const winnerSession = await sessionRepository.getSession(winnerRefreshPayload.sid);
+        assert.ok(winnerSession);
+        assert.equal(winnerSession.userId, initial.user.id);
+        assert.equal(winnerSession.tokenHash, hashToken(winnerCookie.value));
+        assert.equal(winnerSession.authVersion, beforeVersion + 1);
+
+        // Only the initial session and the winning session should exist in Redis
+        const sessionKeys = await redis.keys(`${SESSION_KEY_PREFIX}*`);
+        assert.deepEqual(
+            sessionKeys.sort(),
+            [
+                `${SESSION_KEY_PREFIX}${initial.payload.sid}`,
+                `${SESSION_KEY_PREFIX}${winnerRefreshPayload.sid}`,
+            ].sort()
+        );
+
+        // Old refresh token is revoked; winner refresh token works
+        const staleRefreshRes = await request(app)
+            .post("/api/v1/auth/refresh")
+            .set("Cookie", [initial.cookiePair]);
+        assert.equal(staleRefreshRes.status, 401);
+        assert.equal(staleRefreshRes.body.error, "auth version expired");
+
+        const winnerRefreshRes = await request(app)
+            .post("/api/v1/auth/refresh")
+            .set("Cookie", [winnerCookie.pair]);
+        assert.equal(winnerRefreshRes.status, 200);
+
+        // Only the winning password should succeed on login
+        const oldLoginRes = await request(app)
+            .post("/api/v1/auth/login")
+            .send({ account, password: oldPassword });
+        assert.equal(oldLoginRes.status, 401);
+
+        const loserLoginRes = await request(app)
+            .post("/api/v1/auth/login")
+            .send({ account, password: loserPassword });
+        assert.equal(loserLoginRes.status, 401);
+
+        const winnerLoginRes = await request(app)
+            .post("/api/v1/auth/login")
+            .send({ account, password: winnerPassword });
+        assert.equal(winnerLoginRes.status, 200);
     });
 });

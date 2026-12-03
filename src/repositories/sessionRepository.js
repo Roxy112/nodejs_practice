@@ -32,6 +32,7 @@ async function createSession(session) {
         lastRotatedAt,
         expiresAt,
         sessionExpiresAt,
+        authVersion,
     } = session;
 
     assertNonEmptyString(sid, "sid");
@@ -42,6 +43,7 @@ async function createSession(session) {
     assertPositiveSafeInteger(lastRotatedAt, "lastRotatedAt");
     assertPositiveSafeInteger(expiresAt, "expiresAt");
     assertPositiveSafeInteger(sessionExpiresAt, "sessionExpiresAt");
+    assertPositiveSafeInteger(authVersion, "authVersion");
 
     if (lastRotatedAt < createdAt) {
         throw new RangeError("lastRotatedAt must be greater than or equal to createdAt");
@@ -64,6 +66,7 @@ async function createSession(session) {
         lastRotatedAt,
         expiresAt,
         sessionExpiresAt,
+        authVersion
     };
 
     return redis.set(buildSessionKey(sid), JSON.stringify(payload), {
@@ -98,6 +101,7 @@ async function getSession(sid) {
         lastRotatedAt,
         expiresAt,
         sessionExpiresAt,
+        authVersion
     } = session;
 
     try { 
@@ -109,6 +113,7 @@ async function getSession(sid) {
         assertPositiveSafeInteger(lastRotatedAt, "lastRotatedAt");
         assertPositiveSafeInteger(expiresAt, "expiresAt");
         assertPositiveSafeInteger(sessionExpiresAt, "sessionExpiresAt");
+        assertPositiveSafeInteger(authVersion, "authVersion");
     } catch (err) {
         return null;
     }

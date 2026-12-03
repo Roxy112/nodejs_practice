@@ -56,6 +56,7 @@ async function login(account, password) {
         throw error;
     }
 
+    const authVersion = user.auth_version;
     const jti = crypto.randomUUID();
     const sid = crypto.randomUUID();
     const accessToken = signAccessToken(user.id);
@@ -75,6 +76,7 @@ async function login(account, password) {
         lastRotatedAt: now,
         expiresAt,
         sessionExpiresAt,
+        authVersion,
     });
 
     if (result === null) {
@@ -113,8 +115,8 @@ async function refresh(oldToken) {
     
     const sid = payload.sid;        
     const userId = Number(payload.sub); 
-
     const session = await sessionRepository.getSession(sid);
+
     if (!session || !session.tokenHash) {
         const error = new Error("Session expired or revoked");
         error.status = 401;
@@ -126,7 +128,18 @@ async function refresh(oldToken) {
         error.status = 401;
         throw error;
     }
- 
+    
+    const user = await userRepository.getUserById(userId); 
+    if (!user ||
+        !session.authVersion || 
+        !user.auth_version ||
+        user.auth_version !== session.authVersion
+        ) {
+        const error = new Error("auth version expired");
+        error.status = 401;
+        throw error;
+    }
+
     const now = Date.now();
     if (session.sessionExpiresAt <= now) {
         const error = new Error("Session expired or revoked");

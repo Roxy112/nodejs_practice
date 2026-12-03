@@ -1,11 +1,21 @@
-const repository = require("../repositories/userRepository");
+const userRepository = require("../repositories/userRepository");
+const sessionRepository = require("../repositories/sessionRepository");
 
 const bcrypt = require("bcrypt");
+const crypto = require('crypto');
 
 const SALT_ROUNDS = 12;
 
+const {
+    signAccessToken,
+    signRefreshToken,
+    hashToken,
+    REFRESH_TTL,
+    SESSION_MAX_TTL,
+} = require('../utils/tokens');
+
 async function getUser(id) {
-    const user = await repository.getUserById(id);
+    const user = await userRepository.getUserById(id);
     if (!user) {
         const error = new Error("User does not exist");
         error.status = 404;
@@ -17,7 +27,7 @@ async function getUser(id) {
 
 async function updateUser(id, user) {
     try {
-        return await repository.updateUser(id, user);
+        return await userRepository.updateUser(id, user);
     } catch (error) {
         if (error?.code === "ER_DUP_ENTRY") {
             const conflict = new Error("This account is already registered");
@@ -30,7 +40,7 @@ async function updateUser(id, user) {
 }
 
 async function changePassword(id, password, oldPassword) {
-    const user = await repository.getUserById(id);
+    const user = await userRepository.getUserById(id);
     if (!user) {
         const error = new Error("Invalid credentials");
         error.status = 401;
@@ -52,8 +62,52 @@ async function changePassword(id, password, oldPassword) {
     
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
-    const result = await repository.changePassword(id, passwordHash);
-    return result;    
+    await userRepository.changePassword(id, passwordHash);
+
+    const newUser = await userRepository.getUserById(id);
+
+    const authVersion = newUser.auth_version;
+    const jti = crypto.randomUUID();
+    const sid = crypto.randomUUID();
+    const accessToken = signAccessToken(newUser.id);
+    const refreshToken = signRefreshToken(newUser.id, sid, jti);
+    const hashedRefreshToken = hashToken(refreshToken);
+ 
+    const now = Date.now();
+    const expiresAt = now + REFRESH_TTL * 1000;
+    const sessionExpiresAt = now + SESSION_MAX_TTL * 1000;
+
+    const result = await sessionRepository.createSession({
+        sid,
+        userId: newUser.id,
+        tokenHash: hashedRefreshToken,
+        jti,
+        createdAt: now,
+        lastRotatedAt: now,
+        expiresAt,
+        sessionExpiresAt,
+        authVersion,
+    });
+
+    if (result === null) {
+        const error = new Error("Failed to create session: session ID already exists");
+        error.status = 500;
+        throw error;
+    }
+
+    if (result === "OK") {
+        return {
+            accessToken,
+            refreshToken,
+            refreshTtlSeconds: REFRESH_TTL,
+        };
+    }
+
+    else {
+        const error = new Error(`Failed to create session: unexpected result (${String(result)})`);
+        error.status = 500;
+        throw error;
+    }   
 }
 
 module.exports = {

@@ -65,13 +65,11 @@ async function changePassword(id, password, oldPassword) {
 
     await userRepository.changePassword(id, passwordHash, oldVersion);
 
-    const newUser = await userRepository.getUserById(id);
-
-    const authVersion = newUser.auth_version;
+    const authVersion = oldVersion + 1;
     const jti = crypto.randomUUID();
     const sid = crypto.randomUUID();
-    const accessToken = signAccessToken(newUser.id);
-    const refreshToken = signRefreshToken(newUser.id, sid, jti);
+    const accessToken = signAccessToken(user.id);
+    const refreshToken = signRefreshToken(user.id, sid, jti);
     const hashedRefreshToken = hashToken(refreshToken);
  
     const now = Date.now();
@@ -80,7 +78,7 @@ async function changePassword(id, password, oldPassword) {
 
     const result = await sessionRepository.createSession({
         sid,
-        userId: newUser.id,
+        userId: user.id,
         tokenHash: hashedRefreshToken,
         jti,
         createdAt: now,

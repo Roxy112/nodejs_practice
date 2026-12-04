@@ -5,6 +5,8 @@ const descriptionSchema = z.string().trim().max(50).nullable();
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const deadlineSchema = z.iso.datetime().nullable();
 const statusSchema = z.enum(["pending", "in_progress", "completed", "canceled"]);
+const pageSchema = z.number().int().min(1);
+const pageSizeSchema = z.number().int().min(1).max(100);
 
 const createTaskSchema = z.object({
         name: nameSchema,
@@ -29,5 +31,7 @@ const updateTaskSchema = z.object({
 
 module.exports = {
     createTaskSchema,
-    updateTaskSchema
+    updateTaskSchema,
+    pageSchema,
+    pageSizeSchema
 }

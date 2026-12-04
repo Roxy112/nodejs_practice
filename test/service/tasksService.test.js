@@ -52,13 +52,18 @@ describe("TasksService", () => {
     });
 
     describe("listTasks", () => {
-        it("should return mapped tasks with projectId attached", async (t) => {
-            t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
-            t.mock.method(taskRepository, "listOwnedByProject", async () => [
+        it("should return paged tasks with projectId attached and metadata for a middle page", async (t) => {
+            const findProjectMock = t.mock.method(
+                projectsRepository,
+                "findOwnedById",
+                async () => ({ id: 2 })
+            );
+            const countMock = t.mock.method(taskRepository, "countTask", async () => 12);
+            const pagedQueryMock = t.mock.method(taskRepository, "pagedQuery", async () => [
                 {
-                    id: 1,
-                    name: "T1",
-                    description: "D1",
+                    id: 6,
+                    name: "T6",
+                    description: "D6",
                     status: "pending",
                     priority: "medium",
                     deadline: null,
@@ -66,19 +71,105 @@ describe("TasksService", () => {
                 }
             ]);
 
-            const result = await service.listTasks(2, 1);
+            const result = await service.listTasks(2, 1, 2, 5);
 
-            assert.deepEqual(result, [
+            assert.deepEqual(result, {
+                tasks: [
+                    {
+                        id: 6,
+                        projectId: 2,
+                        name: "T6",
+                        description: "D6",
+                        status: "pending",
+                        priority: "medium",
+                        deadline: null
+                    }
+                ],
+                total: 12,
+                totalPages: 3,
+                hasNext: true,
+                hasPrevious: true
+            });
+            assert.equal(findProjectMock.mock.callCount(), 1);
+            assert.deepEqual(findProjectMock.mock.calls[0].arguments, [2, 1]);
+            assert.equal(countMock.mock.callCount(), 1);
+            assert.deepEqual(countMock.mock.calls[0].arguments, [2]);
+            assert.equal(pagedQueryMock.mock.callCount(), 1);
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 5, 5]);
+        });
+
+        it("should calculate offset 0 and hasPrevious=false on the first page", async (t) => {
+            t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
+            t.mock.method(taskRepository, "countTask", async () => 25);
+            const pagedQueryMock = t.mock.method(taskRepository, "pagedQuery", async () => []);
+
+            const result = await service.listTasks(2, 1, 1, 10);
+
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 0, 10]);
+            assert.deepEqual(result, {
+                tasks: [],
+                total: 25,
+                totalPages: 3,
+                hasNext: true,
+                hasPrevious: false
+            });
+        });
+
+        it("should set hasNext=false and hasPrevious=true on the last page", async (t) => {
+            t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
+            t.mock.method(taskRepository, "countTask", async () => 12);
+            const pagedQueryMock = t.mock.method(taskRepository, "pagedQuery", async () => []);
+
+            const result = await service.listTasks(2, 1, 3, 5);
+
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 10, 5]);
+            assert.deepEqual(result, {
+                tasks: [],
+                total: 12,
+                totalPages: 3,
+                hasNext: false,
+                hasPrevious: true
+            });
+        });
+
+        it("should handle empty task list with zero totals", async (t) => {
+            t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
+            t.mock.method(taskRepository, "countTask", async () => 0);
+            t.mock.method(taskRepository, "pagedQuery", async () => []);
+
+            const result = await service.listTasks(2, 1, 1, 10);
+
+            assert.deepEqual(result, {
+                tasks: [],
+                total: 0,
+                totalPages: 0,
+                hasNext: false,
+                hasPrevious: false
+            });
+        });
+
+        it("should throw 404 and skip repository queries when project is not found", async (t) => {
+            t.mock.method(projectsRepository, "findOwnedById", async () => null);
+            const countMock = t.mock.method(
+                taskRepository,
+                "countTask",
+                async () => { throw new Error("should not be called"); }
+            );
+            const pagedQueryMock = t.mock.method(
+                taskRepository,
+                "pagedQuery",
+                async () => { throw new Error("should not be called"); }
+            );
+
+            await assert.rejects(
+                () => service.listTasks(999, 1, 1, 10),
                 {
-                    id: 1,
-                    projectId: 2,
-                    name: "T1",
-                    description: "D1",
-                    status: "pending",
-                    priority: "medium",
-                    deadline: null
+                    message: "Project not found or unauthorized",
+                    status: 404
                 }
-            ]);
+            );
+            assert.equal(countMock.mock.callCount(), 0);
+            assert.equal(pagedQueryMock.mock.callCount(), 0);
         });
     });
 

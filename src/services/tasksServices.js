@@ -14,7 +14,7 @@ async function createTask(userId, projectId, task) {
     return result;
 }
 
-async function listTasks(projectId, userId) {
+async function listTasks(projectId, userId, page, pageSize) {
     const checkProject = await projectsRepository.findOwnedById(projectId, userId);
     if (checkProject === null) {
         const error = new Error("Project not found or unauthorized");
@@ -22,8 +22,22 @@ async function listTasks(projectId, userId) {
         throw error;
     }
 
-    const tasks = await tasksRepository.listOwnedByProject(projectId, userId);
-    const result = tasks.map(task => ({
+    const total = await tasksRepository.countTask(projectId);
+    const totalPages = Math.ceil(total / pageSize);
+    const hasNext = page < totalPages;
+    const hasPrevious = page > 1 && total > 0;
+    const offset = (page - 1) * pageSize;
+    if (total === 0 || offset >= total) {
+        return {
+            "tasks": [],
+            total,
+            totalPages,
+            hasNext,
+            hasPrevious            
+        }
+    }
+    const result = await tasksRepository.pagedQuery(projectId, userId, offset, pageSize);
+    const tasks = result.map(task => ({
         "id": task.id,
         projectId,
         "name": task.name,
@@ -32,7 +46,13 @@ async function listTasks(projectId, userId) {
         "priority": task.priority,
         "deadline": task.deadline
     }));
-    return result; 
+    return {
+        tasks,
+        total,
+        totalPages,
+        hasNext,
+        hasPrevious
+    }; 
 }
 
 async function getTask(id, userId) {

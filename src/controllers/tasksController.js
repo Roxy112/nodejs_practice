@@ -1,6 +1,11 @@
 const service = require("../services/tasksServices");
 
-const { createTaskSchema, updateTaskSchema } = require("../schemas/task");
+const { 
+    createTaskSchema, 
+    updateTaskSchema,
+    pageSchema,
+    pageSizeSchema
+} = require("../schemas/task");
 
 async function createTask(req, res, next) {
     const userId = Number(req.user.userId);
@@ -44,20 +49,38 @@ async function createTask(req, res, next) {
 
 async function listTasks(req, res, next) {
     const userId = Number(req.user.userId);
-    if (!Number.isInteger(userId) || userId <= 0) {
+    if (!Number.isSafeInteger(userId) || userId <= 0) {
         return res.status(400).json({ error: "Invalid userId" });
     }
     const projectId = Number(req.params.projectId);
-    if (!Number.isInteger(projectId) || projectId <= 0) {
+    if (!Number.isSafeInteger(projectId) || projectId <= 0) {
         return res.status(400).json({ error: "Invalid projectId" });
     }
+    
+    const page = req.query.page === undefined ? 1 : Number(req.query.page);
+    const pageSize = req.query.pageSize === undefined ? 10 : Number(req.query.pageSize);
+    const pageValidation = pageSchema.safeParse(page);
+    const pageSizeValidation = pageSizeSchema.safeParse(pageSize);
+    if (!pageValidation.success || !pageSizeValidation.success) {
+        return res.status(400).json({
+            error: "invalid page or pageSize"
+        });
+    } 
 
     try {
-        const result = await service.listTasks(projectId, userId);
+        const result = await service.listTasks(projectId, userId, page, pageSize);
         return res.status(200).json({
             "success": true,
             "data": {
-                "tasks": result
+                "tasks": result.tasks,
+                "pagination": {
+                    page,
+                    pageSize,
+                    "total": result.total,
+                    "totalPages": result.totalPages,
+                    "hasNext": result.hasNext,
+                    "hasPrevious": result.hasPrevious
+                }
             }            
         });
     } catch (error) {

@@ -172,6 +172,42 @@ async function deleteAllByProject(projectId, userId, conn = null) {
     );
 }
 
+async function countTask(projectId, conn = null) {
+    const executor = conn ?? db.pool;
+    const [result] = await executor.execute(
+        `SELECT 
+            COUNT(*) as cnt
+        FROM \`task\`
+        WHERE project_id = ?
+        GROUP BY project_id;`,
+        [projectId]
+    );
+
+    return Number(result[0]?.cnt ?? 0);
+}
+
+
+async function pagedQuery(projectId, userId, offset, pageSize, conn = null) {
+    const executor = conn ?? db.pool;
+    const [result] = await executor.query(
+        `SELECT 
+            t.id, 
+            t.name, 
+            t.description, 
+            t.status, 
+            t.priority, 
+            t.deadline 
+        FROM \`task\` t
+        INNER JOIN \`project\` p ON t.project_id = p.id
+        WHERE t.project_id = ? AND p.user_id = ?
+        ORDER BY t.id ASC
+        LIMIT ?, ?;`,
+        [projectId, userId, offset, pageSize]
+    )
+    return result;
+}
+
+
 module.exports = {
     createTask,
     listOwnedByProject,
@@ -179,5 +215,7 @@ module.exports = {
     updateTask,
     deleteTask,
     lockTask,
-    deleteAllByProject
+    deleteAllByProject,
+    countTask,
+    pagedQuery
 };

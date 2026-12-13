@@ -64,17 +64,17 @@ async function listTasks(req, res, next) {
         ...filters
     } = req.query;
 
-    const page =  Number(rawPage);
-    const pageSize = Number(rawPageSize);
-
-    const pageValidation = pageSchema.safeParse(page);
-    const pageSizeValidation = pageSizeSchema.safeParse(pageSize);
+    const pageValidation = pageSchema.safeParse(rawPage);
+    const pageSizeValidation = pageSizeSchema.safeParse(rawPageSize);
 
     if (!pageValidation.success || !pageSizeValidation.success) {
         return res.status(400).json({
             error: "invalid page or pageSize"
         });
     }
+
+    const page = pageValidation.data;
+    const pageSize = pageSizeValidation.data;
 
     const paramsValidation = paramsSchema.safeParse(filters);
     if (!paramsValidation.success) {

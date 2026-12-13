@@ -5,8 +5,18 @@ const descriptionSchema = z.string().trim().max(50).nullable();
 const prioritySchema = z.enum(["low", "medium", "high", "urgent"]);
 const deadlineSchema = z.iso.datetime().nullable();
 const statusSchema = z.enum(["pending", "in_progress", "completed", "canceled"]);
-const pageSchema = z.number().int().min(1);
-const pageSizeSchema = z.number().int().min(1).max(100);
+
+const decimalSchema = z.string()
+    .regex(/^[1-9][0-9]*$/, "Must contain only decimal digits")
+    .transform(Number);
+
+const pageSchema = decimalSchema.pipe(
+    z.number().int().min(1)
+);
+
+const pageSizeSchema = decimalSchema.pipe(
+    z.number().int().min(1).max(100)
+);
 
 const createTaskSchema = z.object({
         name: nameSchema,

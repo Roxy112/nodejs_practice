@@ -4,7 +4,8 @@ const {
     createTaskSchema, 
     updateTaskSchema,
     pageSchema,
-    pageSizeSchema
+    pageSizeSchema,
+    paramsSchema
 } = require("../schemas/task");
 
 async function createTask(req, res, next) {
@@ -57,18 +58,36 @@ async function listTasks(req, res, next) {
         return res.status(400).json({ error: "Invalid projectId" });
     }
     
-    const page = req.query.page === undefined ? 1 : Number(req.query.page);
-    const pageSize = req.query.pageSize === undefined ? 10 : Number(req.query.pageSize);
+    const {
+        page: rawPage = "1",
+        pageSize: rawPageSize = "10",
+        ...filters
+    } = req.query;
+
+    const page =  Number(rawPage);
+    const pageSize = Number(rawPageSize);
+
     const pageValidation = pageSchema.safeParse(page);
     const pageSizeValidation = pageSizeSchema.safeParse(pageSize);
+
     if (!pageValidation.success || !pageSizeValidation.success) {
         return res.status(400).json({
             error: "invalid page or pageSize"
         });
-    } 
+    }
+
+    const paramsValidation = paramsSchema.safeParse(filters);
+    if (!paramsValidation.success) {
+        return res.status(400).json({
+            error: paramsValidation.error.issues.map((issue) => ({
+                path: issue.path.join(".") || "(root)",
+                message: issue.message,
+            })),
+        });
+    }
 
     try {
-        const result = await service.listTasks(projectId, userId, page, pageSize);
+        const result = await service.listTasks(projectId, userId, page, pageSize, paramsValidation.data);
         return res.status(200).json({
             "success": true,
             "data": {

@@ -172,23 +172,56 @@ async function deleteAllByProject(projectId, userId, conn = null) {
     );
 }
 
-async function countTask(projectId, conn = null) {
+function buildTaskFilterClause(projectId, userId, filters = {}) {
+    const conditions = ["t.project_id = ?", "p.user_id = ?"];
+    const values = [projectId, userId];
+
+    if (filters.status !== undefined && filters.status !== null) {
+        conditions.push("t.status = ?");
+        values.push(filters.status);
+    }
+
+    if (filters.priority !== undefined && filters.priority !== null) {
+        conditions.push("t.priority = ?");
+        values.push(filters.priority);
+    }
+
+    if (filters.deadlineFrom !== undefined && filters.deadlineFrom !== null) {
+        conditions.push("t.deadline >= ?");
+        values.push(new Date(filters.deadlineFrom));
+    }
+
+    if (filters.deadlineTo !== undefined && filters.deadlineTo !== null) {
+        conditions.push("t.deadline <= ?");
+        values.push(new Date(filters.deadlineTo));
+    }
+
+    return {
+        whereSql: conditions.join(" AND "),
+        values
+    };
+}
+
+async function countTask(projectId, userId, filters = {}, conn = null) {
     const executor = conn ?? db.pool;
+    const { whereSql, values } = buildTaskFilterClause(projectId, userId, filters);
+
     const [result] = await executor.execute(
-        `SELECT 
-            COUNT(*) as cnt
-        FROM \`task\`
-        WHERE project_id = ?
-        GROUP BY project_id;`,
-        [projectId]
+        `SELECT COUNT(*) AS cnt
+         FROM \`task\` t
+         INNER JOIN \`project\` p ON t.project_id = p.id
+         WHERE ${whereSql};`,
+        values
     );
 
     return Number(result[0]?.cnt ?? 0);
 }
 
 
-async function pagedQuery(projectId, userId, offset, pageSize, conn = null) {
+async function pagedQuery(projectId, userId, offset, pageSize, filters = {}, conn = null) {
     const executor = conn ?? db.pool;
+    const { whereSql, values } = buildTaskFilterClause(projectId, userId, filters);
+
     const [result] = await executor.query(
         `SELECT 
             t.id, 
@@ -199,14 +232,13 @@ async function pagedQuery(projectId, userId, offset, pageSize, conn = null) {
             t.deadline 
         FROM \`task\` t
         INNER JOIN \`project\` p ON t.project_id = p.id
-        WHERE t.project_id = ? AND p.user_id = ?
+        WHERE ${whereSql}
         ORDER BY t.id ASC
         LIMIT ?, ?;`,
-        [projectId, userId, offset, pageSize]
+        [...values, offset, pageSize]
     )
     return result;
 }
-
 
 module.exports = {
     createTask,

@@ -29,9 +29,32 @@ const updateTaskSchema = z.object({
             message: "No fields provided to update",
     });
 
+const paramsSchema = z.object({
+    status: statusSchema,
+    priority: prioritySchema,
+    deadlineFrom: deadlineSchema,
+    deadlineTo: deadlineSchema
+    })
+    .partial()
+    .strict()
+    .refine(
+        ({ deadlineFrom, deadlineTo }) => {
+            if (deadlineFrom == null || deadlineTo == null) {
+                return true;
+            }
+
+            return Date.parse(deadlineFrom) <= Date.parse(deadlineTo);
+        },
+        {
+            message: "deadlineFrom must not be later than deadlineTo",
+            path: ["deadlineFrom"]
+        }
+    );
+
 module.exports = {
     createTaskSchema,
     updateTaskSchema,
     pageSchema,
-    pageSizeSchema
+    pageSizeSchema,
+    paramsSchema
 }

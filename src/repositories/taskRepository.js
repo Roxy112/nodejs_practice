@@ -196,6 +196,17 @@ function buildTaskFilterClause(projectId, userId, filters = {}) {
         values.push(new Date(filters.deadlineTo));
     }
 
+    if (filters.keyword) {
+        const escaped = filters.keyword.replace(/[!%_]/g, ch => "!" + ch);
+        const pattern = `%${escaped}%`;
+
+        conditions.push(
+            "(t.name LIKE ? ESCAPE '!' OR t.description LIKE ? ESCAPE '!')"
+        );
+
+        values.push(pattern, pattern);
+    }
+
     return {
         whereSql: conditions.join(" AND "),
         values
@@ -252,7 +263,6 @@ async function pagedQuery(projectId, userId, offset, pageSize, filters = {}, con
     const { whereSql, values } = buildTaskFilterClause(projectId, userId, filters);
 
     const sortSql = buildSortClause(filters.sortBy, filters.sortOrder);
-    buildSortClause(sortBy, sortOrder);
 
     const [result] = await executor.query(
         `SELECT 

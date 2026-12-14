@@ -82,7 +82,7 @@ async function getTask(id, userId, conn = null) {
     return result[0] ?? null;
 }
 
-const ALLOWED_COLUMNS = new Set(["name", "description", "status", "priority", "deadline"]);
+const UPDATE_COLUMNS = new Set(["name", "description", "status", "priority", "deadline"]);
 async function updateTask(id, userId, task, conn = null) {
     const executor = conn ?? db.pool;
 
@@ -93,7 +93,7 @@ async function updateTask(id, userId, task, conn = null) {
     }
     
     const keys = Object.keys(task || {}).filter(
-        key => ALLOWED_COLUMNS.has(key) && 
+        key => UPDATE_COLUMNS.has(key) && 
         task[key] !== undefined
     );
     if (keys.length === 0) {
@@ -196,6 +196,17 @@ function buildTaskFilterClause(projectId, userId, filters = {}) {
         values.push(new Date(filters.deadlineTo));
     }
 
+    if (filters.keyword) {
+        const escaped = filters.keyword.replace(/[!%_]/g, ch => "!" + ch);
+        const pattern = `%${escaped}%`;
+
+        conditions.push(
+            "(t.name LIKE ? ESCAPE '!' OR t.description LIKE ? ESCAPE '!')"
+        );
+
+        values.push(pattern, pattern);
+    }
+
     return {
         whereSql: conditions.join(" AND "),
         values
@@ -217,10 +228,41 @@ async function countTask(projectId, userId, filters = {}, conn = null) {
     return Number(result[0]?.cnt ?? 0);
 }
 
+const SORTBY_COLUMNS = new Map([
+    ["id", "t.id"],
+    ["createdAt", "t.created_at"],
+    ["updatedAt", "t.updated_at"],
+    ["deadline", "t.deadline"],
+    ["priority", "t.priority"],
+    ["name", "t.name"]
+]);
+const SORTORDER_COLUMNS = new Set(["asc", "desc"]);
+function buildTaskOrderClause (sortBy = "id", sortOrder = "asc") {
+    const column = SORTBY_COLUMNS.get(sortBy);
+
+    if (!column || !SORTORDER_COLUMNS.has(sortOrder)) {
+        const error = new Error("Invalid sort condition");
+        error.status = 400;
+        throw error;
+    }
+
+    const direction = sortOrder.toUpperCase();
+    const tieBreaker = sortBy === "id" ? "" : ", t.id ASC";
+
+    if (sortBy === "deadline") {
+        return `ORDER BY 
+            CASE WHEN ${column} IS NULL THEN 1 ELSE 0 END ASC,
+            ${column} ${direction}${tieBreaker}`;
+    }
+
+    return `ORDER BY ${column} ${direction}${tieBreaker}`;
+}
 
 async function pagedQuery(projectId, userId, offset, pageSize, filters = {}, conn = null) {
     const executor = conn ?? db.pool;
     const { whereSql, values } = buildTaskFilterClause(projectId, userId, filters);
+
+    const sortSql = buildTaskOrderClause(filters.sortBy, filters.sortOrder);
 
     const [result] = await executor.query(
         `SELECT 
@@ -233,7 +275,7 @@ async function pagedQuery(projectId, userId, offset, pageSize, filters = {}, con
         FROM \`task\` t
         INNER JOIN \`project\` p ON t.project_id = p.id
         WHERE ${whereSql}
-        ORDER BY t.id ASC
+        ${sortSql}
         LIMIT ?, ?;`,
         [...values, offset, pageSize]
     )

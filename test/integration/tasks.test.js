@@ -305,6 +305,84 @@ describe("Task API", () => {
             });
         });
 
+        describe("keyword", () => {
+            function search(keyword, filters = {}) {
+                return request(app)
+                    .get(`/api/v1/projects/${projectId}/tasks`)
+                    .query({ keyword, ...filters })
+                    .set("Authorization", `Bearer ${token}`);
+            }
+
+            it("should paginate matching names and descriptions within the project and priority", async () => {
+                const [byName] = await createTask(token, projectId, 1, {
+                    name: "修复登录页面", description: null, priority: "high"
+                });
+                const [byDescription] = await createTask(token, projectId, 1, {
+                    name: "更新文案", description: "修改登录提示", priority: "high"
+                });
+                await createTask(token, projectId, 1, { description: "登录", priority: "low" });
+                const [otherProject] = await createProject(token);
+                await createTask(token, otherProject.id, 1, { description: "登录", priority: "high" });
+
+                const filters = { priority: "high", sortBy: "id", sortOrder: "desc", pageSize: 1 };
+                for (const [page, expectedId] of [[1, byDescription.id], [2, byName.id]]) {
+                    const res = await search("  登录  ", { ...filters, page });
+                    assert.equal(res.status, 200);
+                    assert.deepEqual(res.body.data.tasks.map((task) => task.id), [expectedId]);
+                    assert.deepEqual(res.body.data.pagination, {
+                        page, pageSize: 1, total: 2, totalPages: 2,
+                        hasNext: page === 1, hasPrevious: page === 2
+                    });
+                }
+            });
+
+            it("should treat LIKE wildcards, the escape character and quotes as literal text", async () => {
+                const [match] = await createTask(token, projectId, 1, {
+                    name: "O'Brien", description: "100%_done!"
+                });
+
+                for (const keyword of ["%", "_", "!", "O'Brien"]) {
+                    const res = await search(keyword);
+                    assert.equal(res.status, 200, keyword);
+                    assert.deepEqual(res.body.data.tasks.map((task) => task.id), [match.id], keyword);
+                    assert.equal(res.body.data.pagination.total, 1, keyword);
+                }
+            });
+
+            it("should return zero totals when no task matches the keyword", async () => {
+                const res = await search("missing");
+                assert.equal(res.status, 200);
+                assert.deepEqual(res.body.data.tasks, []);
+                assert.deepEqual(res.body.data.pagination, {
+                    page: 1, pageSize: 10, total: 0, totalPages: 0,
+                    hasNext: false, hasPrevious: false
+                });
+            });
+
+            it("should ignore empty and whitespace-only keywords", async () => {
+                for (const keyword of ["", "   "]) {
+                    const res = await search(keyword);
+                    assert.equal(res.status, 200);
+                    assert.deepEqual(res.body.data.tasks.map((task) => task.id), [taskId]);
+                    assert.equal(res.body.data.pagination.total, 1);
+                }
+            });
+
+            it("should accept 50 characters and reject longer or repeated keywords", async () => {
+                const keyword = "a".repeat(50);
+                const [match] = await createTask(token, projectId, 1, { description: keyword });
+                const res = await search(keyword);
+                assert.equal(res.status, 200);
+                assert.deepEqual(res.body.data.tasks.map((task) => task.id), [match.id]);
+
+                for (const invalid of [keyword + "a", ["one", "two"]]) {
+                    const badRes = await search(invalid);
+                    assert.equal(badRes.status, 400);
+                    assert.equal(badRes.body.error[0].path, "keyword");
+                }
+            });
+        });
+
         it("should return empty list and zero totals for a project without tasks", async () => {
             const [emptyProject] = await createProject(token, 1, { name: "Empty project" });
 

@@ -93,9 +93,21 @@ describe("TasksService", () => {
             assert.equal(findProjectMock.mock.callCount(), 1);
             assert.deepEqual(findProjectMock.mock.calls[0].arguments, [2, 1]);
             assert.equal(countMock.mock.callCount(), 1);
-            assert.deepEqual(countMock.mock.calls[0].arguments, [2]);
+            assert.deepEqual(countMock.mock.calls[0].arguments, [2, 1, undefined]);
             assert.equal(pagedQueryMock.mock.callCount(), 1);
-            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 5, 5]);
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 5, 5, undefined]);
+        });
+
+        it("should pass the same keyword and filters to countTask and pagedQuery", async (t) => {
+            const filters = { keyword: "login", status: "pending", sortOrder: "desc" };
+            t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
+            const countMock = t.mock.method(taskRepository, "countTask", async () => 6);
+            const pagedQueryMock = t.mock.method(taskRepository, "pagedQuery", async () => []);
+
+            await service.listTasks(2, 1, 2, 5, filters);
+
+            assert.deepEqual(countMock.mock.calls[0].arguments, [2, 1, filters]);
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 5, 5, filters]);
         });
 
         it("should calculate offset 0 and hasPrevious=false on the first page", async (t) => {
@@ -105,7 +117,7 @@ describe("TasksService", () => {
 
             const result = await service.listTasks(2, 1, 1, 10);
 
-            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 0, 10]);
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 0, 10, undefined]);
             assert.deepEqual(result, {
                 tasks: [],
                 total: 25,
@@ -122,7 +134,7 @@ describe("TasksService", () => {
 
             const result = await service.listTasks(2, 1, 3, 5);
 
-            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 10, 5]);
+            assert.deepEqual(pagedQueryMock.mock.calls[0].arguments, [2, 1, 10, 5, undefined]);
             assert.deepEqual(result, {
                 tasks: [],
                 total: 12,
@@ -135,10 +147,11 @@ describe("TasksService", () => {
         it("should handle empty task list with zero totals", async (t) => {
             t.mock.method(projectsRepository, "findOwnedById", async () => ({ id: 2 }));
             t.mock.method(taskRepository, "countTask", async () => 0);
-            t.mock.method(taskRepository, "pagedQuery", async () => []);
+            const pagedQueryMock = t.mock.method(taskRepository, "pagedQuery", async () => []);
 
             const result = await service.listTasks(2, 1, 1, 10);
 
+            assert.equal(pagedQueryMock.mock.callCount(), 0);
             assert.deepEqual(result, {
                 tasks: [],
                 total: 0,

@@ -237,7 +237,7 @@ const SORTBY_COLUMNS = new Map([
     ["name", "t.name"]
 ]);
 const SORTORDER_COLUMNS = new Set(["asc", "desc"]);
-function buildSortClause (sortBy = "id", sortOrder = "asc") {
+function buildTaskOrderClause (sortBy = "id", sortOrder = "asc") {
     const column = SORTBY_COLUMNS.get(sortBy);
 
     if (!column || !SORTORDER_COLUMNS.has(sortOrder)) {
@@ -262,7 +262,7 @@ async function pagedQuery(projectId, userId, offset, pageSize, filters = {}, con
     const executor = conn ?? db.pool;
     const { whereSql, values } = buildTaskFilterClause(projectId, userId, filters);
 
-    const sortSql = buildSortClause(filters.sortBy, filters.sortOrder);
+    const sortSql = buildTaskOrderClause(filters.sortBy, filters.sortOrder);
 
     const [result] = await executor.query(
         `SELECT 
